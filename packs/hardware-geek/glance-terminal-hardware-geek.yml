@@ -1,0 +1,114 @@
+# BriefBox Turnkey Terminal — 全球硬件与数码极客情报包 (Global Hardware & Digital Gear)
+server:
+  assets-path: /app/assets
+
+document:
+  head: |
+    <link rel="stylesheet" href="/assets/briefbox.css?v=1">
+    <script defer src="/assets/briefbox.js?v=1"></script>
+
+theme:
+  background-color: 222 20 12
+  primary-color: 172 55 65
+  positive-color: 150 48 62
+  negative-color: 350 78 70
+  contrast-multiplier: 1.2
+  text-saturation-multiplier: 0.9
+  presets:
+    default-dark:
+      background-color: 216 18 14
+      primary-color: 210 75 70
+      positive-color: 145 45 60
+      negative-color: 355 70 68
+      contrast-multiplier: 1.15
+    github-dark:
+      background-color: 215 24 8
+      primary-color: 212 95 66
+      positive-color: 132 55 56
+      negative-color: 3 90 64
+      contrast-multiplier: 1.15
+      text-saturation-multiplier: 0.45
+
+pages:
+  - name: BriefBox
+    slug: reader
+    width: wide
+    columns:
+      - size: full
+        widgets:
+          - type: html
+            css-class: nnw-host-widget
+            source: |
+              <div id="briefbox-root"></div>
+
+  - name: "硬件数码"
+    slug: hardware-geek
+    columns:
+      - size: small
+        widgets:
+          - type: clock
+            hour-format: 24h
+          - type: markets
+            title: "Market Watch"
+            cache: 30m
+            markets:
+              - symbol: "NVDA"
+                name: "NVIDIA"
+              - symbol: "AMD"
+                name: "AMD"
+              - symbol: "AAPL"
+                name: "Apple"
+      - size: full
+        widgets:
+          - type: rss
+            title: "全球硬件与数码极客情报包"
+            style: detailed-list
+            limit: 25
+            collapse-after: 10
+            cache: 2h
+            feeds:
+              - url: "https://arstechnica.com/feed/"
+                title: "Ars Technica"
+                limit: 3
+              - url: "https://www.theverge.com/rss/index.xml"
+                title: "The Verge"
+                limit: 3
+              - url: "https://www.tomshardware.com/feeds/all"
+                title: "Tom's Hardware"
+                limit: 3
+              - url: "https://www.phoronix.com/rss.php"
+                title: "Phoronix"
+                limit: 3
+              - url: "https://www.servethehome.com/feed/"
+                title: "ServeTheHome"
+                limit: 3
+              - url: "https://www.wired.com/feed/rss"
+                title: "WIRED"
+                limit: 3
+              - url: "https://www.engadget.com/rss.xml"
+                title: "Engadget"
+                limit: 3
+              - url: "https://www.xda-developers.com/feed/"
+                title: "XDA Developers"
+                limit: 3
+              - url: "https://www.androidauthority.com/feed/"
+                title: "Android Authority"
+                limit: 3
+              - url: "https://www.pcgamer.com/rss/"
+                title: "PC Gamer"
+                limit: 3
+              - url: "https://www.eurogamer.net/feed"
+                title: "Eurogamer"
+                limit: 3
+              - url: "https://www.ifanr.com/feed"
+                title: "爱范儿 ifanr"
+                limit: 3
+              - url: "https://www.ithome.com/rss/"
+                title: "IT之家"
+                limit: 3
+              - url: "https://www.solidot.org/index.rss"
+                title: "Solidot"
+                limit: 3
+              - url: "https://www.gcores.com/rss"
+                title: "机核 GCORES"
+                limit: 3

@@ -1,0 +1,31 @@
+# Quickstart BriefBox Standalone + Glance Companion Stack
+# - Standalone BriefBox Web Desk: http://localhost:8282
+# - Glance Dashboard + Embedded BriefBox Tab: http://localhost:8280/reader
+services:
+  briefbox:
+    container_name: briefbox
+    build: .
+    image: ghcr.io/yanic-lab/briefbox:latest
+    restart: unless-stopped
+    volumes:
+      - ./demo-glance/config:/app/config
+      - ./data:/app/data
+    environment:
+      TZ: UTC
+      EDITION: community
+      # Optional: protect feed/tab management with a password when exposed beyond localhost
+      # ADMIN_TOKEN: "change-me"
+    ports:
+      - "127.0.0.1:8282:8092"
+
+  glance:
+    container_name: glance
+    image: glanceapp/glance:latest
+    restart: unless-stopped
+    volumes:
+      - ./demo-glance/config:/app/config
+      - ./app/static:/app/assets:ro
+    ports:
+      - "8280:8080"
+    depends_on:
+      - briefbox

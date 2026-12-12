@@ -1,0 +1,33 @@
+server:
+  assets-path: /app/assets
+
+document:
+  head: |
+    <link rel="stylesheet" href="/assets/briefbox.css?v=1">
+    <script defer src="/assets/briefbox.js?v=1"></script>
+
+theme:
+  presets:
+    default:
+      background-color: 207 32 10
+      contrast-multiplier: 1.2
+      primary-color: 173 70 54
+      positive-color: 152 62 52
+      negative-color: 0 72 62
+    default-dark:
+      background-color: 220 18 11
+      contrast-multiplier: 1.2
+      primary-color: 212 85 68
+      positive-color: 145 58 52
+      negative-color: 356 72 63
+    github-dark:
+      dark: true
+      background-color: 215 21 7
+      contrast-multiplier: 1.25
+      primary-color: 212 100 67
+      positive-color: 137 55 49
+      negative-color: 3 93 63
+
+pages:
+  - $include: reader.yml
+  - $include: tech.yml

@@ -1,0 +1,24 @@
+# NEVER commit private RSA signing keys or generated license batches
+.private/
+*.license.txt
+
+# Python & OS artifacts
+__pycache__/
+*.py[cod]
+.DS_Store
+
+# Build & Tauri artifacts
+build/
+dist/
+*.spec
+desktop/src-tauri/target/
+desktop/src-tauri/binaries/
+desktop/node_modules/
+
+# Runtime SQLite & demo data
+data/
+briefbox-data/
+*.db
+*.db-shm
+*.db-wal
+*.bak

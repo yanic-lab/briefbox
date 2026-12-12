@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head>
+    <title>BriefBox · 美股宏观与加密投研情报包 (Global Macro, US Stocks &amp; Crypto)</title>
+    <dateCreated>Fri, 11 Dec 2026 11:18:07 GMT</dateCreated>
+  </head>
+  <body>
+    <outline text="宏观投研" title="宏观投研">
+      <outline type="rss" text="CNBC Finance" title="CNBC Finance" xmlUrl="https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&amp;id=10000664" />
+      <outline type="rss" text="MarketWatch Top Stories" title="MarketWatch Top Stories" xmlUrl="https://feeds.content.dowjones.io/public/rss/mw_topstories" />
+      <outline type="rss" text="Yahoo Finance" title="Yahoo Finance" xmlUrl="https://finance.yahoo.com/news/rssindex" />
+      <outline type="rss" text="Federal Reserve Press" title="Federal Reserve Press" xmlUrl="https://www.federalreserve.gov/feeds/press_all.xml" />
+      <outline type="rss" text="Calculated Risk" title="Calculated Risk" xmlUrl="https://www.calculatedriskblog.com/feeds/posts/default" />
+      <outline type="rss" text="Marginal Revolution" title="Marginal Revolution" xmlUrl="https://marginalrevolution.com/feed" />
+      <outline type="rss" text="Matt Levine · Money Stuff" title="Matt Levine · Money Stuff" xmlUrl="https://www.bloomberg.com/opinion/authors/ARbTQlRLRjE/matthew-s-levine.rss" />
+      <outline type="rss" text="Wolf Street Macro" title="Wolf Street Macro" xmlUrl="https://wolfstreet.com/feed/" />
+      <outline type="rss" text="Investing.com Markets" title="Investing.com Markets" xmlUrl="https://www.investing.com/rss/news_25.rss" />
+      <outline type="rss" text="CoinDesk" title="CoinDesk" xmlUrl="https://www.coindesk.com/arc/outboundfeeds/rss/" />
+      <outline type="rss" text="Cointelegraph" title="Cointelegraph" xmlUrl="https://cointelegraph.com/rss" />
+      <outline type="rss" text="Vitalik Buterin" title="Vitalik Buterin" xmlUrl="https://vitalik.eth.limo/feed.xml" />
+      <outline type="rss" text="Bankless" title="Bankless" xmlUrl="https://www.bankless.com/rss.xml" />
+      <outline type="rss" text="a16z Insights" title="a16z Insights" xmlUrl="https://a16z.com/feed/" />
+      <outline type="rss" text="36氪创投与快讯" title="36氪创投与快讯" xmlUrl="https://www.36kr.com/feed" />
+    </outline>
+  </body>
+</opml>

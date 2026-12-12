@@ -1,0 +1,121 @@
+# BriefBox Turnkey Terminal — AI 与大模型前沿情报包 (AI & LLM Frontier Pack)
+server:
+  assets-path: /app/assets
+
+document:
+  head: |
+    <link rel="stylesheet" href="/assets/briefbox.css?v=1">
+    <script defer src="/assets/briefbox.js?v=1"></script>
+
+theme:
+  background-color: 222 20 12
+  primary-color: 172 55 65
+  positive-color: 150 48 62
+  negative-color: 350 78 70
+  contrast-multiplier: 1.2
+  text-saturation-multiplier: 0.9
+  presets:
+    default-dark:
+      background-color: 216 18 14
+      primary-color: 210 75 70
+      positive-color: 145 45 60
+      negative-color: 355 70 68
+      contrast-multiplier: 1.15
+    github-dark:
+      background-color: 215 24 8
+      primary-color: 212 95 66
+      positive-color: 132 55 56
+      negative-color: 3 90 64
+      contrast-multiplier: 1.15
+      text-saturation-multiplier: 0.45
+
+pages:
+  - name: BriefBox
+    slug: reader
+    width: wide
+    columns:
+      - size: full
+        widgets:
+          - type: html
+            css-class: nnw-host-widget
+            source: |
+              <div id="briefbox-root"></div>
+
+  - name: "AI 前沿"
+    slug: ai-frontier
+    columns:
+      - size: small
+        widgets:
+          - type: clock
+            hour-format: 24h
+          - type: markets
+            title: "Market Watch"
+            cache: 30m
+            markets:
+              - symbol: "NVDA"
+                name: "NVIDIA"
+              - symbol: "MSFT"
+                name: "Microsoft"
+              - symbol: "GOOGL"
+                name: "Alphabet"
+              - symbol: "META"
+                name: "Meta"
+              - symbol: "TSM"
+                name: "TSMC"
+      - size: full
+        widgets:
+          - type: rss
+            title: "AI 与大模型前沿情报包"
+            style: detailed-list
+            limit: 25
+            collapse-after: 10
+            cache: 2h
+            feeds:
+              - url: "https://openai.com/news/rss.xml"
+                title: "OpenAI News"
+                limit: 3
+              - url: "https://huggingface.co/blog/feed.xml"
+                title: "Hugging Face Blog"
+                limit: 3
+              - url: "https://simonwillison.net/atom/everything/"
+                title: "Simon Willison's Weblog"
+                limit: 3
+              - url: "https://deepmind.google/blog/rss.xml"
+                title: "Google DeepMind"
+                limit: 3
+              - url: "https://blog.langchain.dev/rss/"
+                title: "LangChain Blog"
+                limit: 3
+              - url: "https://magazine.sebastianraschka.com/feed"
+                title: "Ahead of AI (Sebastian Raschka)"
+                limit: 3
+              - url: "https://www.latent.space/feed"
+                title: "Latent Space"
+                limit: 3
+              - url: "https://huyenchip.com/feed.xml"
+                title: "Chip Huyen"
+                limit: 3
+              - url: "https://lilianweng.github.io/index.xml"
+                title: "Lil'Log (Lilian Weng)"
+                limit: 3
+              - url: "https://rss.arxiv.org/rss/cs.AI"
+                title: "ArXiv CS.AI Daily"
+                limit: 3
+              - url: "https://rss.arxiv.org/rss/cs.CL"
+                title: "ArXiv CS.CL (NLP & LLM)"
+                limit: 3
+              - url: "https://www.technologyreview.com/topic/artificial-intelligence/feed"
+                title: "MIT Tech Review · AI"
+                limit: 3
+              - url: "https://www.jiqizhixin.com/rss"
+                title: "机器之心"
+                limit: 3
+              - url: "https://www.qbitai.com/feed"
+                title: "量子位 QbitAI"
+                limit: 3
+              - url: "https://sspai.com/feed"
+                title: "少数派 SSPai"
+                limit: 3
+              - url: "https://github.com/ollama/ollama/releases.atom"
+                title: "Ollama Releases"
+                limit: 3

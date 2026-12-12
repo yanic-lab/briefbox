@@ -1,0 +1,120 @@
+# BriefBox Turnkey Terminal — 美股宏观与加密投研情报包 (Global Macro, US Stocks & Crypto)
+server:
+  assets-path: /app/assets
+
+document:
+  head: |
+    <link rel="stylesheet" href="/assets/briefbox.css?v=1">
+    <script defer src="/assets/briefbox.js?v=1"></script>
+
+theme:
+  background-color: 222 20 12
+  primary-color: 172 55 65
+  positive-color: 150 48 62
+  negative-color: 350 78 70
+  contrast-multiplier: 1.2
+  text-saturation-multiplier: 0.9
+  presets:
+    default-dark:
+      background-color: 216 18 14
+      primary-color: 210 75 70
+      positive-color: 145 45 60
+      negative-color: 355 70 68
+      contrast-multiplier: 1.15
+    github-dark:
+      background-color: 215 24 8
+      primary-color: 212 95 66
+      positive-color: 132 55 56
+      negative-color: 3 90 64
+      contrast-multiplier: 1.15
+      text-saturation-multiplier: 0.45
+
+pages:
+  - name: BriefBox
+    slug: reader
+    width: wide
+    columns:
+      - size: full
+        widgets:
+          - type: html
+            css-class: nnw-host-widget
+            source: |
+              <div id="briefbox-root"></div>
+
+  - name: "宏观投研"
+    slug: macro-markets
+    columns:
+      - size: small
+        widgets:
+          - type: clock
+            hour-format: 24h
+          - type: markets
+            title: "Market Watch"
+            cache: 30m
+            markets:
+              - symbol: "^GSPC"
+                name: "S&P 500"
+              - symbol: "^IXIC"
+                name: "NASDAQ"
+              - symbol: "^HSI"
+                name: "Hang Seng"
+              - symbol: "BTC-USD"
+                name: "Bitcoin"
+              - symbol: "ETH-USD"
+                name: "Ethereum"
+              - symbol: "GC=F"
+                name: "Gold"
+      - size: full
+        widgets:
+          - type: rss
+            title: "美股宏观与加密投研情报包"
+            style: detailed-list
+            limit: 25
+            collapse-after: 10
+            cache: 2h
+            feeds:
+              - url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664"
+                title: "CNBC Finance"
+                limit: 3
+              - url: "https://feeds.content.dowjones.io/public/rss/mw_topstories"
+                title: "MarketWatch Top Stories"
+                limit: 3
+              - url: "https://finance.yahoo.com/news/rssindex"
+                title: "Yahoo Finance"
+                limit: 3
+              - url: "https://www.federalreserve.gov/feeds/press_all.xml"
+                title: "Federal Reserve Press"
+                limit: 3
+              - url: "https://www.calculatedriskblog.com/feeds/posts/default"
+                title: "Calculated Risk"
+                limit: 3
+              - url: "https://marginalrevolution.com/feed"
+                title: "Marginal Revolution"
+                limit: 3
+              - url: "https://www.bloomberg.com/opinion/authors/ARbTQlRLRjE/matthew-s-levine.rss"
+                title: "Matt Levine · Money Stuff"
+                limit: 3
+              - url: "https://wolfstreet.com/feed/"
+                title: "Wolf Street Macro"
+                limit: 3
+              - url: "https://www.investing.com/rss/news_25.rss"
+                title: "Investing.com Markets"
+                limit: 3
+              - url: "https://www.coindesk.com/arc/outboundfeeds/rss/"
+                title: "CoinDesk"
+                limit: 3
+              - url: "https://cointelegraph.com/rss"
+                title: "Cointelegraph"
+                limit: 3
+              - url: "https://vitalik.eth.limo/feed.xml"
+                title: "Vitalik Buterin"
+                limit: 3
+              - url: "https://www.bankless.com/rss.xml"
+                title: "Bankless"
+                limit: 3
+              - url: "https://a16z.com/feed/"
+                title: "a16z Insights"
+                limit: 3
+              - url: "https://www.36kr.com/feed"
+                title: "36氪创投与快讯"
+                limit: 3

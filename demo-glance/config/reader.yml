@@ -1,0 +1,10 @@
+- name: BriefBox
+  slug: reader
+  width: wide
+  columns:
+    - size: full
+      widgets:
+        - type: html
+          css-class: nnw-host-widget
+          source: |
+            <div id="briefbox-root"></div>

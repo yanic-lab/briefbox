@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head>
+    <title>BriefBox · 独立开发与产品出海情报包 (Indie Hacker &amp; Product Engineering)</title>
+    <dateCreated>Fri, 11 Dec 2026 11:18:07 GMT</dateCreated>
+  </head>
+  <body>
+    <outline text="独立开发" title="独立开发">
+      <outline type="rss" text="Hacker News" title="Hacker News" xmlUrl="https://news.ycombinator.com/rss" />
+      <outline type="rss" text="Product Hunt" title="Product Hunt" xmlUrl="https://www.producthunt.com/feed" />
+      <outline type="rss" text="selfh.st" title="selfh.st" xmlUrl="https://selfh.st/rss/" />
+      <outline type="rss" text="GitHub Blog" title="GitHub Blog" xmlUrl="https://github.blog/feed/" />
+      <outline type="rss" text="Cloudflare Engineering" title="Cloudflare Engineering" xmlUrl="https://blog.cloudflare.com/rss/" />
+      <outline type="rss" text="Vercel Blog" title="Vercel Blog" xmlUrl="https://vercel.com/atom" />
+      <outline type="rss" text="The Pragmatic Engineer" title="The Pragmatic Engineer" xmlUrl="https://blog.pragmaticengineer.com/rss/" />
+      <outline type="rss" text="Paul Graham Essays" title="Paul Graham Essays" xmlUrl="http://www.aaronsw.com/2002/feeds/pgessays.rss" />
+      <outline type="rss" text="Jeff Geerling" title="Jeff Geerling" xmlUrl="https://www.jeffgeerling.com/blog.xml" />
+      <outline type="rss" text="Julia Evans" title="Julia Evans" xmlUrl="https://jvns.ca/atom.xml" />
+      <outline type="rss" text="V2EX 分享创造" title="V2EX 分享创造" xmlUrl="https://www.v2ex.com/feed/create.xml" />
+      <outline type="rss" text="V2EX 技术" title="V2EX 技术" xmlUrl="https://www.v2ex.com/feed/tab/tech.xml" />
+      <outline type="rss" text="潮流周刊" title="潮流周刊" xmlUrl="https://weekly.tw93.fun/rss.xml" />
+      <outline type="rss" text="HelloGitHub 月刊" title="HelloGitHub 月刊" xmlUrl="https://hellogithub.com/rss" />
+      <outline type="rss" text="小众软件" title="小众软件" xmlUrl="https://www.appinn.com/feed/" />
+    </outline>
+  </body>
+</opml>

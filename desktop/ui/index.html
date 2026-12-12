@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BriefBox — Starting Local Engine...</title>
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: #0f161e;
+      color: #e2ecf5;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+    .splash {
+      text-align: center;
+      max-width: 360px;
+      padding: 32px 24px;
+    }
+    .logo {
+      width: 56px;
+      height: 56px;
+      margin: 0 auto 18px;
+      border-radius: 14px;
+      background: linear-gradient(145deg, #162533, #0f1822);
+      border: 1.5px solid rgba(56, 217, 192, 0.45);
+      display: grid;
+      grid-template-columns: 1fr 1.2fr 1.4fr;
+      gap: 4px;
+      padding: 11px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    .logo span {
+      border-radius: 3px;
+      background: rgba(56, 217, 192, 0.22);
+    }
+    .logo span:first-child {
+      background: #38d9c0;
+    }
+    h1 {
+      font-size: 19px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+      margin-bottom: 6px;
+    }
+    p {
+      font-size: 13px;
+      color: #7e96ad;
+      margin-bottom: 18px;
+    }
+    .bar {
+      width: 220px;
+      height: 4px;
+      margin: 0 auto;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+    .bar-fill {
+      width: 38%;
+      height: 100%;
+      background: #38d9c0;
+      border-radius: 999px;
+      animation: pulse 1.2s ease-in-out infinite alternate;
+    }
+    @keyframes pulse {
+      from { transform: translateX(-25%); width: 35%; }
+      to { transform: translateX(130%); width: 55%; }
+    }
+    .err {
+      display: none;
+      margin-top: 14px;
+      font-size: 12px;
+      color: #ff7b72;
+      line-height: 1.45;
+    }
+  </style>
+</head>
+<body>
+  <div class="splash">
+    <div class="logo"><span></span><span></span><span></span></div>
+    <h1>BriefBox</h1>
+    <p id="status">Starting local intelligence engine…</p>
+    <div class="bar"><div class="bar-fill"></div></div>
+    <div id="err" class="err"></div>
+  </div>
+  <script>
+    (async function boot() {
+      const statusEl = document.getElementById("status");
+      const errEl = document.getElementById("err");
+      const tauri = window.__TAURI__ && window.__TAURI__.core;
+      if (!tauri || !tauri.invoke) {
+        errEl.style.display = "block";
+        errEl.textContent = "Tauri bridge unavailable.";
+        return;
+      }
+      try {
+        const targetUrl = await tauri.invoke("get_engine_url");
+        for (let i = 0; i < 90; i++) {
+          const ready = await tauri.invoke("check_engine_ready");
+          if (ready) {
+            statusEl.textContent = "Opening BriefBox desk…";
+            window.location.replace(targetUrl);
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 180));
+        }
+        errEl.style.display = "block";
+        errEl.textContent = "Local engine timed out while starting on " + targetUrl;
+      } catch (e) {
+        errEl.style.display = "block";
+        errEl.textContent = String(e);
+      }
+    })();
+  </script>
+</body>
+</html>

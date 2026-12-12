@@ -1,0 +1,22 @@
+- name: Tech & AI
+  slug: tech
+  columns:
+    - size: small
+      widgets:
+        - type: calendar
+    - size: full
+      widgets:
+        - type: rss
+          title: Tech & AI
+          style: detailed-list
+          collapse-after: 10
+          cache: 30m
+          feeds:
+            - url: "https://openai.com/news/rss.xml"
+              title: "OpenAI News"
+            - url: "https://selfh.st/rss/"
+              title: "selfh.st"
+            - url: "https://github.blog/feed/"
+              title: "GitHub Blog"
+            - url: "https://arstechnica.com/feed/"
+              title: "Ars Technica"

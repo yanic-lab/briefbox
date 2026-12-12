@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head>
+    <title>BriefBox · 全球硬件与数码极客情报包 (Global Hardware &amp; Digital Gear)</title>
+    <dateCreated>Fri, 11 Dec 2026 11:18:07 GMT</dateCreated>
+  </head>
+  <body>
+    <outline text="硬件数码" title="硬件数码">
+      <outline type="rss" text="Ars Technica" title="Ars Technica" xmlUrl="https://arstechnica.com/feed/" />
+      <outline type="rss" text="The Verge" title="The Verge" xmlUrl="https://www.theverge.com/rss/index.xml" />
+      <outline type="rss" text="Tom&#x27;s Hardware" title="Tom&#x27;s Hardware" xmlUrl="https://www.tomshardware.com/feeds/all" />
+      <outline type="rss" text="Phoronix" title="Phoronix" xmlUrl="https://www.phoronix.com/rss.php" />
+      <outline type="rss" text="ServeTheHome" title="ServeTheHome" xmlUrl="https://www.servethehome.com/feed/" />
+      <outline type="rss" text="WIRED" title="WIRED" xmlUrl="https://www.wired.com/feed/rss" />
+      <outline type="rss" text="Engadget" title="Engadget" xmlUrl="https://www.engadget.com/rss.xml" />
+      <outline type="rss" text="XDA Developers" title="XDA Developers" xmlUrl="https://www.xda-developers.com/feed/" />
+      <outline type="rss" text="Android Authority" title="Android Authority" xmlUrl="https://www.androidauthority.com/feed/" />
+      <outline type="rss" text="PC Gamer" title="PC Gamer" xmlUrl="https://www.pcgamer.com/rss/" />
+      <outline type="rss" text="Eurogamer" title="Eurogamer" xmlUrl="https://www.eurogamer.net/feed" />
+      <outline type="rss" text="爱范儿 ifanr" title="爱范儿 ifanr" xmlUrl="https://www.ifanr.com/feed" />
+      <outline type="rss" text="IT之家" title="IT之家" xmlUrl="https://www.ithome.com/rss/" />
+      <outline type="rss" text="Solidot" title="Solidot" xmlUrl="https://www.solidot.org/index.rss" />
+      <outline type="rss" text="机核 GCORES" title="机核 GCORES" xmlUrl="https://www.gcores.com/rss" />
+    </outline>
+  </body>
+</opml>
