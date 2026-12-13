@@ -14,8 +14,12 @@
 </p>
 
 <p align="center">
+  <a href="#打赏支持与赞助位">
+    <img src="https://img.shields.io/badge/%E5%BE%AE%E4%BF%A1%E8%B5%9E%E8%B5%8F-%E8%AF%B7%E4%BD%9C%E8%80%85%E5%96%9D%E6%9D%AF%E5%92%96%E5%95%A1-07C160?style=for-the-badge" alt="微信扫码赞赏作者" height="28" />
+  </a>
+  &nbsp;
   <a href="https://ko-fi.com/yanic">
-    <img src="https://img.shields.io/badge/Ko--fi-%E8%AF%B7%E4%BD%9C%E8%80%85%E5%96%9D%E6%9D%AF%E5%92%96%E5%95%A1-FF5E5B?style=for-the-badge" alt="在 Ko-fi 打赏支持作者" height="28" />
+    <img src="https://img.shields.io/badge/Ko--fi-Tip_the_Author-FF5E5B?style=for-the-badge" alt="在 Ko-fi 打赏支持作者" height="28" />
   </a>
 </p>
 
@@ -33,32 +37,47 @@
 - **Glance 配置双向同步**：在网页端增删订阅源或管理分类标签时，自动同步回写 Glance 的 `.yml` 配置文件。
 - **内置信源包与双语界面**：自带 4 套垂直领域信源包（61 个一手源），支持 OPML 导入导出与右上角 `EN / 中文` 切换。
 
+23 秒晨间情报阅读场景演示（建议开启声音）：
+
+https://github.com/user-attachments/assets/c22d8809-4a62-489b-9079-d2e2abc8de08
+
 ---
 
 ## 打赏支持与赞助位
 
-如果 BriefBox 对你有帮助，欢迎通过 **[Ko-fi (ko-fi.com/yanic)](https://ko-fi.com/yanic)** 请作者喝杯咖啡。
+如果 BriefBox 帮你省下了每天筛读信息的时间，欢迎通过微信扫码或 **[Ko-fi (ko-fi.com/yanic)](https://ko-fi.com/yanic)** 请作者喝杯咖啡（赞赏纯属自愿；如需桌面端离线解锁码，请前往下方 [BriefBox Pro](#briefbox-pro-桌面终身版) 自动发货链接获取）：
+
+<table>
+  <tr>
+    <td align="center" valign="middle" width="260">
+      <img src="./docs/images/reward-code.jpeg" alt="微信赞赏码" width="160" /><br/>
+      <strong>微信扫码赞赏</strong><br/>
+      <sub>一杯晨间美式，支持项目持续维护</sub>
+    </td>
+    <td align="center" valign="middle" width="260">
+      <a href="https://ko-fi.com/yanic">
+        <img src="https://img.shields.io/badge/Ko--fi-ko--fi.com%2Fyanic-FF5E5B?style=for-the-badge" alt="Ko-fi" height="30" />
+      </a><br/><br/>
+      <strong><a href="https://ko-fi.com/yanic">Ko-fi 在线打赏</a></strong><br/>
+      <sub>支持海外银行卡与 PayPal</sub>
+    </td>
+  </tr>
+</table>
 
 同时中英文 README 顶部开放 2 个品牌赞助展示位（适合开发者工具、云主机或 AI 产品）：
 
 <table>
   <tr>
-    <td align="center" width="220">
+    <td align="center" width="260">
       <a href="https://github.com/yanic-lab/briefbox/issues/new?title=Sponsor+Placement+Inquiry">
         <strong>赞助展示位 #1</strong><br/>
         <sub>空缺中 — 点击联系投放</sub>
       </a>
     </td>
-    <td align="center" width="220">
+    <td align="center" width="260">
       <a href="https://github.com/yanic-lab/briefbox/issues/new?title=Sponsor+Placement+Inquiry">
         <strong>赞助展示位 #2</strong><br/>
         <sub>空缺中 — 点击联系投放</sub>
-      </a>
-    </td>
-    <td align="center" width="220">
-      <a href="https://ko-fi.com/yanic">
-        <strong>Ko-fi 打赏作者</strong><br/>
-        <sub>ko-fi.com/yanic</sub>
       </a>
     </td>
   </tr>

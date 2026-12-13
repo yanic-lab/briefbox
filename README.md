@@ -17,6 +17,10 @@
   <a href="https://ko-fi.com/yanic">
     <img src="https://img.shields.io/badge/Ko--fi-Tip_the_Author-FF5E5B?style=for-the-badge" alt="Tip on Ko-fi" height="28" />
   </a>
+  &nbsp;
+  <a href="#sponsors--support">
+    <img src="https://img.shields.io/badge/WeChat-Tip_via_QR-07C160?style=for-the-badge" alt="WeChat Tip QR Code" height="28" />
+  </a>
 </p>
 
 <p align="center">
@@ -33,32 +37,47 @@
 - **Two-way Glance YAML sync**: Adding, editing, or grouping feeds in the web UI writes directly back to your Glance `.yml` files.
 - **Built-in feed packs & OPML**: Ships with 4 vertical feed packs (61 primary sources), OPML import/export, and an `EN / 中文` UI toggle.
 
+Watch the 23-second morning workflow preview (sound on):
+
+https://github.com/user-attachments/assets/c22d8809-4a62-489b-9079-d2e2abc8de08
+
 ---
 
 ## Sponsors & Support
 
-If BriefBox saves you time, you can leave a one-time tip or monthly contribution on **[Ko-fi (ko-fi.com/yanic)](https://ko-fi.com/yanic)**.
+If BriefBox saves you time, you can leave a voluntary tip via **[Ko-fi (ko-fi.com/yanic)](https://ko-fi.com/yanic)** or WeChat below (for the desktop Pro unlock key, use the instant checkout link under [BriefBox Pro](#briefbox-pro)):
+
+<table>
+  <tr>
+    <td align="center" valign="middle" width="260">
+      <a href="https://ko-fi.com/yanic">
+        <img src="https://img.shields.io/badge/Ko--fi-ko--fi.com%2Fyanic-FF5E5B?style=for-the-badge" alt="Support on Ko-fi" height="30" />
+      </a><br/><br/>
+      <strong><a href="https://ko-fi.com/yanic">Tip on Ko-fi</a></strong><br/>
+      <sub>Cards &amp; PayPal · One-time or monthly</sub>
+    </td>
+    <td align="center" valign="middle" width="260">
+      <img src="./docs/images/reward-code.jpeg" alt="WeChat Appreciation QR Code" width="160" /><br/>
+      <strong>WeChat Tip (微信赞赏)</strong><br/>
+      <sub>Scan with WeChat to buy a morning coffee</sub>
+    </td>
+  </tr>
+</table>
 
 Commercial sponsors can place a logo and link at the top of both the English and Chinese READMEs:
 
 <table>
   <tr>
-    <td align="center" width="220">
+    <td align="center" width="260">
       <a href="https://github.com/yanic-lab/briefbox/issues/new?title=Sponsor+Placement+Inquiry">
         <strong>Sponsor Slot #1</strong><br/>
         <sub>Available — Click to inquire</sub>
       </a>
     </td>
-    <td align="center" width="220">
+    <td align="center" width="260">
       <a href="https://github.com/yanic-lab/briefbox/issues/new?title=Sponsor+Placement+Inquiry">
         <strong>Sponsor Slot #2</strong><br/>
         <sub>Available — Click to inquire</sub>
-      </a>
-    </td>
-    <td align="center" width="220">
-      <a href="https://ko-fi.com/yanic">
-        <strong>Support on Ko-fi</strong><br/>
-        <sub>ko-fi.com/yanic</sub>
       </a>
     </td>
   </tr>
