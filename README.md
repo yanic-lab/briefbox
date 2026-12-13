@@ -14,6 +14,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/yanic-lab/briefbox">
+    <img src="https://img.shields.io/github/stars/yanic-lab/briefbox?style=for-the-badge&label=Star_on_GitHub&color=24292f" alt="Star BriefBox on GitHub" height="28" />
+  </a>
+  &nbsp;
   <a href="https://ko-fi.com/yanic">
     <img src="https://img.shields.io/badge/Ko--fi-Tip_the_Author-FF5E5B?style=for-the-badge" alt="Tip on Ko-fi" height="28" />
   </a>
@@ -45,7 +49,7 @@ https://github.com/user-attachments/assets/c22d8809-4a62-489b-9079-d2e2abc8de08
 
 ## Sponsors & Support
 
-If BriefBox saves you time, you can leave a voluntary tip via **[Ko-fi (ko-fi.com/yanic)](https://ko-fi.com/yanic)** or WeChat below (for the desktop Pro unlock key, use the instant checkout link under [BriefBox Pro](#briefbox-pro)):
+If BriefBox saves you time, clicking **Star** at the top-right of this repository is the best free way to help more people discover it. You can also leave a voluntary tip via **[Ko-fi (ko-fi.com/yanic)](https://ko-fi.com/yanic)** or WeChat below (for the desktop Pro unlock key, use the instant checkout link under [BriefBox Pro](#briefbox-pro)):
 
 <table>
   <tr>
@@ -94,10 +98,11 @@ To book a sponsor slot, open a [Sponsor Inquiry Issue](https://github.com/yanic-
 Download the installer for your OS from [GitHub Releases](https://github.com/yanic-lab/briefbox/releases):
 
 - **macOS**: `BriefBox_x.x.x_aarch64.dmg` (Apple Silicon) or `BriefBox_x.x.x_x64.dmg` (Intel)
+  - *macOS Gatekeeper note*: Because open-source builds are ad-hoc signed rather than Apple-notarized, macOS may report *"BriefBox.app is damaged and can't be opened"*. After dragging `BriefBox.app` into `/Applications`, run once in Terminal: `xattr -cr /Applications/BriefBox.app`
 - **Windows**: `BriefBox_x.x.x_x64-setup.exe` or `.msi`
 - **Linux**: `BriefBox_x.x.x_amd64.AppImage` or `.deb`
 
-All data is stored locally in SQLite. No Docker or configuration files are needed.
+All data is stored locally in SQLite. No Docker or configuration files are needed. If BriefBox fits your daily workflow after trying it, consider clicking **Star** at the top-right of this page to bookmark the repo and follow new releases.
 
 ### 2. Integrate into an Existing Glance Directory
 

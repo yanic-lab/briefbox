@@ -83,7 +83,22 @@ jobs:
           projectPath: desktop
           tagName: v__VERSION__
           releaseName: "BriefBox v__VERSION__"
-          releaseBody: "Cross-platform BriefBox Personal Intelligence Center installers for macOS (Apple Silicon & Intel), Windows (x64), and Linux (AppImage / deb)."
+          releaseBody: |
+            Cross-platform BriefBox Personal Intelligence Center installers for macOS (Apple Silicon & Intel), Windows (x64), and Linux (AppImage / deb).
+
+            **macOS Note (Apple Silicon / Intel)**: Because open-source builds use ad-hoc code signing rather than paid Apple notarization, macOS Gatekeeper may report *"BriefBox.app is damaged and can't be opened"* on browser-downloaded DMGs. After dragging `BriefBox.app` to `/Applications`, run once in Terminal:
+            ```sh
+            xattr -cr /Applications/BriefBox.app
+            ```
+            （macOS 如提示“已损坏，无法打开”，将应用拖入「应用程序」后在终端执行一次上方命令清除浏览器隔离标签即可正常打开。）
+
+            If BriefBox fits your daily workflow, consider giving the repository a **Star** on GitHub to follow future updates.
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+      - name: Verify macOS .app bundle ad-hoc signature
+        if: startsWith(matrix.platform, 'macos')
+        run: |
+          APP_PATH="desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos/BriefBox.app"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"

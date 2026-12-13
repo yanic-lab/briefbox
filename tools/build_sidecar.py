@@ -75,6 +75,10 @@ def main() -> int:
     shutil.copy2(built_bin, dest_bin)
     if not is_win:
         os.chmod(dest_bin, 0o755)
+    if "apple-darwin" in target and shutil.which("codesign"):
+        print("==> Ad-hoc signing macOS sidecar:", dest_bin)
+        subprocess.check_call(["codesign", "--force", "--sign", "-", dest_bin])
+        subprocess.check_call(["codesign", "--verify", "--strict", "--verbose=2", dest_bin])
 
     size_mb = os.path.getsize(dest_bin) / (1024 * 1024)
     print(f"[OK] Sidecar ready: {dest_bin} ({size_mb:.1f} MB)")

@@ -1,6 +1,6 @@
 {
   "name": "briefbox-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "BriefBox (简匣) Cross-Platform Personal Intelligence Center Desktop App (Tauri v2)",
   "scripts": {

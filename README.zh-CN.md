@@ -14,6 +14,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/yanic-lab/briefbox">
+    <img src="https://img.shields.io/github/stars/yanic-lab/briefbox?style=for-the-badge&label=%E7%82%B9%E4%BA%AE_Star_%E6%94%AF%E6%8C%81&color=24292f" alt="在 GitHub 点亮 Star 支持" height="28" />
+  </a>
+  &nbsp;
   <a href="#打赏支持与赞助位">
     <img src="https://img.shields.io/badge/%E5%BE%AE%E4%BF%A1%E8%B5%9E%E8%B5%8F-%E8%AF%B7%E4%BD%9C%E8%80%85%E5%96%9D%E6%9D%AF%E5%92%96%E5%95%A1-07C160?style=for-the-badge" alt="微信扫码赞赏作者" height="28" />
   </a>
@@ -45,7 +49,7 @@ https://github.com/user-attachments/assets/c22d8809-4a62-489b-9079-d2e2abc8de08
 
 ## 打赏支持与赞助位
 
-如果 BriefBox 帮你省下了每天筛读信息的时间，欢迎通过微信扫码或 **[Ko-fi (ko-fi.com/yanic)](https://ko-fi.com/yanic)** 请作者喝杯咖啡（赞赏纯属自愿；如需桌面端离线解锁码，请前往下方 [BriefBox Pro](#briefbox-pro-桌面终身版) 自动发货链接获取）：
+如果 BriefBox 帮你省下了每天筛读信息的时间，点亮仓库右上角的 **Star** 就是最直接的免费支持；也欢迎通过微信扫码或 **[Ko-fi (ko-fi.com/yanic)](https://ko-fi.com/yanic)** 请作者喝杯咖啡（赞赏纯属自愿；如需桌面端离线解锁码，请前往下方 [BriefBox Pro](#briefbox-pro-桌面终身版) 自动发货链接获取）：
 
 <table>
   <tr>
@@ -94,8 +98,11 @@ https://github.com/user-attachments/assets/c22d8809-4a62-489b-9079-d2e2abc8de08
 前往 [GitHub Releases](https://github.com/yanic-lab/briefbox/releases) 下载对应系统的安装包，无需安装 Docker 或编写配置文件：
 
 - **macOS**：`BriefBox_x.x.x_aarch64.dmg`（Apple Silicon）或 `BriefBox_x.x.x_x64.dmg`（Intel）
+  - *macOS 打开提示*：开源安装包采用 Ad-hoc 签名（暂未接入 Apple 付费公证），浏览器下载后如弹窗提示“已损坏，无法打开”，拖入「应用程序」文件夹后在终端执行一次 `xattr -cr /Applications/BriefBox.app` 即可正常启动。
 - **Windows**：`BriefBox_x.x.x_x64-setup.exe` 或 `.msi`
 - **Linux**：`BriefBox_x.x.x_amd64.AppImage` 或 `.deb`
+
+下载试用后如果觉得顺手，欢迎在仓库右上角点一颗 **Star**，既能帮更多人发现 BriefBox，也能在 GitHub 动态中收到后续版本更新提醒。
 
 ### 2. 集成到现有 Glance 目录
 
