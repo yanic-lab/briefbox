@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BriefBox 订阅助手</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="bb-ext-header">
+    <div class="bb-ext-brand">
+      <img src="icons/icon48.png" alt="BriefBox" class="bb-ext-logo-img" width="22" height="22" />
+      <span class="bb-ext-title">BriefBox 订阅助手</span>
+    </div>
+    <div class="bb-ext-header-right">
+      <span id="connBadge" class="bb-conn-badge is-checking">探测中…</span>
+      <button id="toggleConfigBtn" class="bb-icon-btn" type="button" title="连接设置">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <section id="configPanel" class="bb-panel bb-config-panel" hidden>
+    <div class="bb-field">
+      <label for="serverUrlInput">BriefBox 服务地址</label>
+      <div class="bb-row">
+        <input id="serverUrlInput" type="url" placeholder="http://localhost:8282 或 http://127.0.0.1:18092" />
+        <button id="autoDetectBtn" class="bb-btn bb-btn-ghost" type="button">自动探测</button>
+      </div>
+      <p class="bb-hint">Docker 默认 <code>http://localhost:8282</code>；桌面端默认 <code>http://127.0.0.1:18092</code></p>
+    </div>
+    <div class="bb-field">
+      <label for="adminTokenInput">管理员口令 (ADMIN_TOKEN，未设置可留空)</label>
+      <input id="adminTokenInput" type="password" placeholder="可选" />
+    </div>
+    <div class="bb-row bb-row-end">
+      <button id="saveConfigBtn" class="bb-btn bb-btn-primary" type="button">保存并重连</button>
+    </div>
+  </section>
+
+  <div id="toastBanner" class="bb-toast" hidden></div>
+
+  <main class="bb-ext-main">
+    <section class="bb-category-bar">
+      <label for="categorySelect">订阅到分类</label>
+      <select id="categorySelect">
+        <option value="">默认分类</option>
+      </select>
+    </section>
+
+    <section id="newCatRow" class="bb-new-cat-row" hidden>
+      <input id="newCategoryInput" type="text" placeholder="输入新分类名称（如：微信公众号 / AI 前沿）" />
+    </section>
+
+    <!-- 微信公众号后台一键同步凭证卡片 -->
+    <section id="wechatAdminCard" class="bb-card bb-card-wechat" hidden>
+      <div class="bb-card-head">
+        <span class="bb-pill bb-pill-wechat">💬 微信公众平台</span>
+        <span id="wechatSyncState" class="bb-card-sub">检测到 mp.weixin.qq.com</span>
+      </div>
+      <p id="wechatAdminDesc" class="bb-card-desc">
+        已识别微信公众平台后台页面，可一键将当前登录 Token 与 Cookie 安全同步至本地 BriefBox，启用零容器直连公众号订阅。
+      </p>
+      <button id="syncWechatCredBtn" class="bb-btn bb-btn-wechat bb-btn-block" type="button">
+        ⚡ 一键同步公众号登录凭证到 BriefBox
+      </button>
+    </section>
+
+    <!-- 微信文章页公众号识别卡片 -->
+    <section id="wechatArticleCard" class="bb-card bb-card-wechat" hidden>
+      <div class="bb-card-head">
+        <span class="bb-pill bb-pill-wechat">💬 公众号文章识别</span>
+        <span id="wechatArticleAlias" class="bb-card-sub"></span>
+      </div>
+      <div id="wechatAccountBox" class="bb-wechat-account-box"></div>
+    </section>
+
+    <!-- 当前网页发现的订阅源列表 -->
+    <section class="bb-section">
+      <div class="bb-section-head">
+        <span class="bb-section-title">当前页面订阅源</span>
+        <button id="deepSniffBtn" class="bb-link-btn" type="button">🔍 深度嗅探</button>
+      </div>
+      <div id="feedsList" class="bb-feeds-list">
+        <div class="bb-empty">正在扫描当前页面…</div>
+      </div>
+    </section>
+
+    <!-- 手动快速添加 / 搜索公众号 -->
+    <details id="manualDetails" class="bb-manual-box">
+      <summary>手动输入订阅链接或搜索公众号</summary>
+      <div class="bb-manual-body">
+        <div class="bb-row">
+          <input id="manualInput" type="text" placeholder="RSS 网址 / 网站首页 / 公众号名称或文章链接" />
+          <button id="manualGoBtn" class="bb-btn bb-btn-primary" type="button">添加</button>
+        </div>
+        <div id="manualResults" class="bb-feeds-list"></div>
+      </div>
+    </details>
+  </main>
+
+  <footer class="bb-ext-footer">
+    <span id="feedStatsText" class="bb-footer-meta">BriefBox 轻量情报中心</span>
+    <button id="openReaderBtn" class="bb-link-btn" type="button">打开 BriefBox ↗</button>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

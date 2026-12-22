@@ -12,7 +12,46 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP_DIR = os.path.join(ROOT, "app")
 STATIC_DIR = os.path.join(APP_DIR, "static")
 ENTRY_SCRIPT = os.path.join(APP_DIR, "briefbox_service.py")
+DESKTOP_UI_ASSETS_DIR = os.path.join(ROOT, "desktop", "ui", "assets")
 BINARIES_DIR = os.path.join(ROOT, "desktop", "src-tauri", "binaries")
+
+EXCLUDED_STDLIB_MODULES = [
+    "tkinter",
+    "_tkinter",
+    "unittest",
+    "pydoc",
+    "pydoc_data",
+    "doctest",
+    "pdb",
+    "multiprocessing",
+    "asyncio",
+    "curses",
+    "decimal",
+    "_decimal",
+    "tarfile",
+    "zipfile",
+    "lzma",
+    "_lzma",
+    "bz2",
+    "_bz2",
+    "xmlrpc",
+    "ftplib",
+    "imaplib",
+    "smtplib",
+    "poplib",
+    "difflib",
+    "venv",
+    "ensurepip",
+    "lib2to3",
+]
+
+
+def sync_desktop_ui_assets() -> None:
+    os.makedirs(DESKTOP_UI_ASSETS_DIR, exist_ok=True)
+    for fname in ("briefbox.css", "briefbox.js", "logo.svg"):
+        src = os.path.join(STATIC_DIR, fname)
+        if os.path.isfile(src):
+            shutil.copy2(src, os.path.join(DESKTOP_UI_ASSETS_DIR, fname))
 
 
 def detect_rust_target() -> str:
@@ -36,8 +75,13 @@ def main() -> int:
     work_dir = os.path.join(ROOT, "build", "pyinstaller-work")
     spec_dir = os.path.join(ROOT, "build")
     os.makedirs(BINARIES_DIR, exist_ok=True)
+    sync_desktop_ui_assets()
 
     add_data_arg = f"{STATIC_DIR}{os.pathsep}static"
+    exclude_args: list[str] = []
+    for mod in EXCLUDED_STDLIB_MODULES:
+        exclude_args.extend(["--exclude-module", mod])
+
     cmd = [
         sys.executable,
         "-m",
@@ -54,6 +98,11 @@ def main() -> int:
         "license_core",
         "--hidden-import",
         "packs_catalog",
+        "--hidden-import",
+        "rankings_catalog",
+        "--hidden-import",
+        "ai_notes_core",
+        *exclude_args,
         "--add-data",
         add_data_arg,
         "--distpath",

@@ -24,6 +24,7 @@ import os
 import re
 import signal
 import socket
+import socketserver
 import sqlite3
 import ssl
 import sys
@@ -32,7 +33,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import webbrowser
 import xml.etree.ElementTree as ET
 import zlib
 from email.utils import parsedate_to_datetime
@@ -53,6 +53,24 @@ for _stream_name in ("stdout", "stderr"):
 
 from license_core import verify_license_key  # noqa: E402
 from packs_catalog import INTELLIGENCE_PACKS, STARTER_PREVIEW_COUNT  # noqa: E402
+from rankings_catalog import FEEDLY_TOPIC_QUERIES, RANKING_CATEGORIES  # noqa: E402
+from ai_notes_core import (  # noqa: E402
+    ai_filter_entries,
+    ai_summarize_entry,
+    ai_translate_batch,
+    call_llm_chat,
+    delete_highlights,
+    detect_magpie_gateway,
+    export_highlights_markdown,
+    get_ai_config,
+    get_ai_usage_stats,
+    get_public_ai_status,
+    init_ai_and_notes_tables,
+    is_trusted_ai_url,
+    list_highlights,
+    save_ai_config,
+    save_highlight,
+)
 
 STATIC_DIR = os.path.join(BASE_BUNDLE_DIR, "static")
 
@@ -101,9 +119,276 @@ _last_sync_at = 0
 _last_config_mtime = 0.0
 _reload_timer: threading.Timer | None = None
 _reload_lock = threading.Lock()
+_wechat_mp_fetch_lock = threading.Lock()
+_last_wechat_mp_req_ts = 0.0
+_trusted_bridge_hosts: set[str] = set()
+_trusted_bridge_netlocs: set[str] = set()
 
-_SSL_CTX = ssl.create_default_context()
-_SSL_UNVERIFIED_CTX = ssl._create_unverified_context()
+WECHAT_MEDIA_ALLOWED_HOSTS = {
+    "mmbiz.qpic.cn",
+    "mmbiz.qlogo.cn",
+    "wx.qlogo.cn",
+    "res.wx.qq.com",
+}
+WECHAT_MP_FEED_PREFIX = "https://mp.weixin.qq.com/mp/profile_ext?action=home&fakeid="
+
+_ssl_lock = threading.Lock()
+_SSL_CTX: ssl.SSLContext | None = None
+_SSL_UNVERIFIED_CTX: ssl.SSLContext | None = None
+
+
+def _get_ssl_ctx(verified: bool = True) -> ssl.SSLContext:
+    global _SSL_CTX, _SSL_UNVERIFIED_CTX
+    if verified:
+        if _SSL_CTX is None:
+            with _ssl_lock:
+                if _SSL_CTX is None:
+                    _SSL_CTX = ssl.create_default_context()
+        return _SSL_CTX
+    if _SSL_UNVERIFIED_CTX is None:
+        with _ssl_lock:
+            if _SSL_UNVERIFIED_CTX is None:
+                _SSL_UNVERIFIED_CTX = ssl._create_unverified_context()
+    return _SSL_UNVERIFIED_CTX
+
+
+VALID_THEMES = {
+    "midnight-teal",
+    "deep-slate",
+    "github-dark",
+    "obsidian",
+    "warm-espresso",
+    "paper-light",
+    "warm-sepia",
+    "host-default",
+}
+VALID_UI_FONTS = {"system-sans", "modern-sans", "editorial-serif", "wenkai", "geek-mono", "custom"}
+VALID_ARTICLE_FONTS = {"follow-ui", "system-sans", "modern-sans", "editorial-serif", "wenkai", "geek-mono", "custom"}
+VALID_LINE_HEIGHTS = {"compact", "normal", "relaxed"}
+VALID_CONTENT_WIDTHS = {"normal", "wide", "full"}
+
+DEFAULT_UI_SETTINGS: dict = {
+    "theme": "midnight-teal",
+    "accentColor": "",
+    "customBgColor": "",
+    "uiFont": "system-sans",
+    "customUiFont": "",
+    "articleFont": "follow-ui",
+    "customArticleFont": "",
+    "fontSize": 16,
+    "lineHeight": "normal",
+    "contentWidth": "normal",
+}
+
+
+def _clean_hex_color(val: object) -> str:
+    s = str(val or "").strip().lower()
+    if not s:
+        return ""
+    if re.fullmatch(r"#[0-9a-f]{6}", s):
+        return s
+    if re.fullmatch(r"#[0-9a-f]{3}", s):
+        return "#" + "".join(ch * 2 for ch in s[1:])
+    return ""
+
+
+def _clean_font_family(val: object) -> str:
+    s = str(val or "").strip()
+    s = re.sub(r"[;{}<>\\\r\n\t]", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s[:120]
+
+
+def sanitize_ui_settings(raw: dict | None, base: dict | None = None) -> dict:
+    merged = dict(DEFAULT_UI_SETTINGS)
+    if isinstance(base, dict):
+        merged.update({k: base[k] for k in DEFAULT_UI_SETTINGS if k in base})
+    if isinstance(raw, dict):
+        if "theme" in raw and str(raw["theme"]) in VALID_THEMES:
+            merged["theme"] = str(raw["theme"])
+        if "accentColor" in raw:
+            merged["accentColor"] = _clean_hex_color(raw["accentColor"])
+        if "customBgColor" in raw:
+            merged["customBgColor"] = _clean_hex_color(raw["customBgColor"])
+        if "uiFont" in raw and str(raw["uiFont"]) in VALID_UI_FONTS:
+            merged["uiFont"] = str(raw["uiFont"])
+        if "customUiFont" in raw:
+            merged["customUiFont"] = _clean_font_family(raw["customUiFont"])
+        if "articleFont" in raw and str(raw["articleFont"]) in VALID_ARTICLE_FONTS:
+            merged["articleFont"] = str(raw["articleFont"])
+        if "customArticleFont" in raw:
+            merged["customArticleFont"] = _clean_font_family(raw["customArticleFont"])
+        if "fontSize" in raw:
+            try:
+                merged["fontSize"] = max(13, min(24, int(raw["fontSize"])))
+            except (TypeError, ValueError):
+                pass
+        if "lineHeight" in raw and str(raw["lineHeight"]) in VALID_LINE_HEIGHTS:
+            merged["lineHeight"] = str(raw["lineHeight"])
+        if "contentWidth" in raw and str(raw["contentWidth"]) in VALID_CONTENT_WIDTHS:
+            merged["contentWidth"] = str(raw["contentWidth"])
+    return merged
+
+
+def get_ui_settings(conn: sqlite3.Connection) -> dict:
+    row = conn.execute("SELECT value FROM settings WHERE key = 'ui_settings'").fetchone()
+    if not row or not row["value"]:
+        return dict(DEFAULT_UI_SETTINGS)
+    try:
+        parsed = json.loads(row["value"])
+    except Exception:
+        return dict(DEFAULT_UI_SETTINGS)
+    return sanitize_ui_settings(parsed)
+
+
+def save_ui_settings(conn: sqlite3.Connection, patch: dict) -> dict:
+    current = get_ui_settings(conn)
+    updated = sanitize_ui_settings(patch, base=current)
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES ('ui_settings', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (json.dumps(updated, ensure_ascii=False),),
+    )
+    return updated
+
+
+DEFAULT_WECHAT_CONFIG: dict = {
+    "mpToken": "",
+    "mpCookie": "",
+    "mpAccountName": "",
+    "mpUpdatedAt": 0,
+    "mpStatus": "unconfigured",
+    "mpLastError": "",
+    "bridgeUrl": "",
+    "bridgeAuthCode": "",
+    "minSyncIntervalMin": 60,
+}
+
+
+def _refresh_trusted_bridge_cache(bridge_url: str) -> None:
+    _trusted_bridge_hosts.clear()
+    _trusted_bridge_netlocs.clear()
+    clean = (bridge_url or "").strip()
+    if not clean:
+        return
+    p = urllib.parse.urlparse(clean)
+    if p.scheme in ("http", "https") and p.hostname:
+        _trusted_bridge_hosts.add(p.hostname.lower())
+        if p.netloc:
+            _trusted_bridge_netlocs.add(p.netloc.lower())
+
+
+def get_wechat_config(conn: sqlite3.Connection) -> dict:
+    row = conn.execute("SELECT value FROM settings WHERE key = 'wechat_config'").fetchone()
+    cfg = dict(DEFAULT_WECHAT_CONFIG)
+    if row and row["value"]:
+        try:
+            parsed = json.loads(row["value"])
+            if isinstance(parsed, dict):
+                for k in DEFAULT_WECHAT_CONFIG:
+                    if k in parsed:
+                        cfg[k] = parsed[k]
+        except Exception:
+            pass
+    _refresh_trusted_bridge_cache(str(cfg.get("bridgeUrl") or ""))
+    return cfg
+
+
+def get_public_wechat_status(conn: sqlite3.Connection) -> dict:
+    cfg = get_wechat_config(conn)
+    has_mp = bool(str(cfg.get("mpToken") or "").strip() and str(cfg.get("mpCookie") or "").strip())
+    bridge_url = str(cfg.get("bridgeUrl") or "").strip()
+    tok = str(cfg.get("mpToken") or "").strip()
+    tok_preview = (tok[:3] + "•••" + tok[-2:]) if len(tok) > 5 else ("•••" if tok else "")
+    status = str(cfg.get("mpStatus") or "unconfigured")
+    if not has_mp:
+        status = "unconfigured"
+    elif status == "unconfigured":
+        status = "ok"
+    return {
+        "hasMpAuth": has_mp,
+        "mpTokenPreview": tok_preview,
+        "mpAccountName": str(cfg.get("mpAccountName") or ""),
+        "mpUpdatedAt": int(cfg.get("mpUpdatedAt") or 0),
+        "mpStatus": status,
+        "mpLastError": str(cfg.get("mpLastError") or ""),
+        "bridgeUrl": bridge_url,
+        "hasBridge": bool(bridge_url),
+        "hasBridgeAuth": bool(str(cfg.get("bridgeAuthCode") or "").strip()),
+        "minSyncIntervalMin": max(15, min(720, int(cfg.get("minSyncIntervalMin") or 60))),
+    }
+
+
+def save_wechat_config(conn: sqlite3.Connection, patch: dict) -> dict:
+    cfg = get_wechat_config(conn)
+    now = int(time.time())
+    if "clearMpAuth" in patch and patch["clearMpAuth"]:
+        cfg["mpToken"] = ""
+        cfg["mpCookie"] = ""
+        cfg["mpAccountName"] = ""
+        cfg["mpStatus"] = "unconfigured"
+        cfg["mpLastError"] = ""
+    else:
+        if "mpToken" in patch:
+            t_val = str(patch.get("mpToken") or "").strip()
+            if t_val:
+                cfg["mpToken"] = re.sub(r"[^\w-]", "", t_val)[:64]
+        if "mpCookie" in patch:
+            c_val = str(patch.get("mpCookie") or "").strip().replace("\r", " ").replace("\n", " ")
+            if c_val:
+                cfg["mpCookie"] = c_val[:12000]
+        if "mpAccountName" in patch:
+            cfg["mpAccountName"] = str(patch.get("mpAccountName") or "").strip()[:80]
+        if ("mpToken" in patch or "mpCookie" in patch) and cfg["mpToken"] and cfg["mpCookie"]:
+            cfg["mpUpdatedAt"] = now
+            cfg["mpStatus"] = "ok"
+            cfg["mpLastError"] = ""
+
+    if "bridgeUrl" in patch:
+        b_url = str(patch.get("bridgeUrl") or "").strip().rstrip("/")
+        if b_url:
+            p = urllib.parse.urlparse(b_url)
+            if p.scheme in ("http", "https") and p.netloc:
+                cfg["bridgeUrl"] = f"{p.scheme}://{p.netloc}{p.path.rstrip('/')}"
+        else:
+            cfg["bridgeUrl"] = ""
+
+    if "bridgeAuthCode" in patch:
+        if patch["bridgeAuthCode"] is None or patch["bridgeAuthCode"] == "":
+            cfg["bridgeAuthCode"] = ""
+        else:
+            cfg["bridgeAuthCode"] = str(patch["bridgeAuthCode"]).strip()[:256]
+
+    if "minSyncIntervalMin" in patch:
+        try:
+            cfg["minSyncIntervalMin"] = max(15, min(720, int(patch["minSyncIntervalMin"])))
+        except (TypeError, ValueError):
+            pass
+
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES ('wechat_config', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (json.dumps(cfg, ensure_ascii=False),),
+    )
+    _refresh_trusted_bridge_cache(str(cfg.get("bridgeUrl") or ""))
+    return cfg
+
+
+def normalize_wechat_mp_feed_url(url: str) -> tuple[bool, str, str]:
+    """Return (is_wechat_mp, fakeid, canonical_url)."""
+    s = (url or "").strip()
+    if s.startswith("wechat-mp://"):
+        rest = s[len("wechat-mp://") :]
+        fakeid = urllib.parse.unquote(rest.split("?", 1)[0].strip("/"))
+        if fakeid:
+            return True, fakeid, WECHAT_MP_FEED_PREFIX + urllib.parse.quote(fakeid, safe="")
+    if "mp.weixin.qq.com/mp/profile_ext" in s and "fakeid=" in s:
+        p = urllib.parse.urlparse(s)
+        qs = urllib.parse.parse_qs(p.query)
+        fakeid = (qs.get("fakeid") or [""])[0].strip()
+        if fakeid:
+            return True, fakeid, WECHAT_MP_FEED_PREFIX + urllib.parse.quote(fakeid, safe="")
+    return False, "", s
 
 _BLOCKED_NETWORKS = [
     ipaddress.ip_network("0.0.0.0/8"),
@@ -147,7 +432,13 @@ def check_url_ssrf_safe(url: str, lang: str = "en") -> None:
     if not hostname:
         raise ValueError(msg_i18n(lang, "Invalid URL hostname", "无效的 URL 主机名"))
 
-    if ALLOW_PRIVATE_NETWORK or hostname in ALLOWED_INTERNAL_HOSTS:
+    if (
+        ALLOW_PRIVATE_NETWORK
+        or hostname in ALLOWED_INTERNAL_HOSTS
+        or (parsed.netloc or "").lower() in _trusted_bridge_netlocs
+        or hostname in _trusted_bridge_hosts
+        or is_trusted_ai_url(url)
+    ):
         return
 
     is_literal = False
@@ -248,6 +539,9 @@ def init_db() -> None:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(feeds)").fetchall()}
             if "category_slug" not in cols:
                 conn.execute("ALTER TABLE feeds ADD COLUMN category_slug TEXT DEFAULT ''")
+            init_ai_and_notes_tables(conn)
+            get_wechat_config(conn)
+            get_ai_config(conn, CONFIG_DIR)
             conn.commit()
         finally:
             conn.close()
@@ -316,6 +610,8 @@ def unquote_yaml(value: str) -> str:
 def infer_site_url(feed_url: str) -> str:
     if feed_url.startswith("http://github-trending:"):
         return "https://github.com/trending"
+    if feed_url.startswith("wechat-mp://") or "mp.weixin.qq.com" in feed_url:
+        return "https://mp.weixin.qq.com"
     p = urllib.parse.urlparse(feed_url)
     if p.scheme and p.netloc:
         if "feeds.feedburner.com/ign" in feed_url:
@@ -327,6 +623,8 @@ def infer_site_url(feed_url: str) -> str:
 
 
 def domain_of(url: str) -> str:
+    if url.startswith("wechat-mp://"):
+        return "mp.weixin.qq.com"
     p = urllib.parse.urlparse(url)
     host = p.netloc.lower()
     if host.startswith("www."):
@@ -823,6 +1121,119 @@ def add_feed_to_category_yaml(
         f.write("\n".join(lines) + "\n")
 
 
+def add_feeds_to_category_yaml_bulk(
+    path: str, cat_name: str, cat_slug: str, feeds_to_add: list[dict]
+) -> int:
+    if not feeds_to_add:
+        return 0
+    if not os.path.isfile(path):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(render_fresh_rss_category_page(cat_name, cat_slug, feeds_to_add))
+        return len(feeds_to_add)
+
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+
+    has_rss_widget = any(re.match(r"^\s*-\s+type:\s*rss\s*$", ln) for ln in lines)
+    if not has_rss_widget:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(render_fresh_rss_category_page(cat_name, cat_slug, feeds_to_add))
+        return len(feeds_to_add)
+
+    existing_urls = {it["url"] for it in extract_feeds_from_yaml_file(path)}
+    fresh = [fd for fd in feeds_to_add if fd["url"] not in existing_urls]
+    if not fresh:
+        return 0
+
+    target_rss_idx = -1
+    in_full_col = False
+    for idx, ln in enumerate(lines):
+        m_col = re.match(r"^\s*-\s+size:\s*(small|full)\s*$", ln)
+        if m_col:
+            in_full_col = m_col.group(1) == "full"
+        if re.match(r"^\s*-\s+type:\s*rss\s*$", ln):
+            if target_rss_idx == -1:
+                target_rss_idx = idx
+            if in_full_col:
+                target_rss_idx = idx
+                break
+
+    w_indent = len(lines[target_rss_idx]) - len(lines[target_rss_idx].lstrip(" "))
+    w_end = _find_block_end(lines, target_rss_idx, w_indent)
+
+    feeds_key_idx = -1
+    feeds_indent = w_indent + 2
+    for k in range(target_rss_idx + 1, w_end):
+        m_f = re.match(r"^(\s*)feeds:\s*$", lines[k])
+        if m_f:
+            feeds_key_idx = k
+            feeds_indent = len(m_f.group(1))
+            break
+
+    new_block: list[str] = []
+    if feeds_key_idx == -1:
+        insert_at = w_end
+        item_pad = " " * (w_indent + 4)
+        new_block.append(" " * (w_indent + 2) + "feeds:")
+    else:
+        insert_at = _find_block_end(lines, feeds_key_idx, feeds_indent)
+        item_indent = feeds_indent + 2
+        for k in range(feeds_key_idx + 1, insert_at):
+            m_u = re.match(r"^(\s*)-\s+url:\s*", lines[k])
+            if m_u:
+                item_indent = len(m_u.group(1))
+                break
+        item_pad = " " * item_indent
+
+    for fd in fresh:
+        new_block.extend(
+            [
+                f"{item_pad}- url: {yaml_quote(fd['url'])}",
+                f"{item_pad}  title: {yaml_quote(fd['title'])}",
+                f"{item_pad}  limit: 4",
+            ]
+        )
+
+    lines[insert_at:insert_at] = new_block
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    return len(fresh)
+
+
+def remove_feeds_from_yaml_bulk(
+    path: str, target_urls: set[str], is_category_page: bool = True
+) -> int:
+    if not target_urls or not os.path.isfile(path):
+        return 0
+    page_name, page_slug = read_page_header(path)
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+
+    removed = 0
+    i = 0
+    while i < len(lines):
+        m = re.match(r"^(\s*)-\s+url:\s*(.+?)\s*$", lines[i])
+        if not m:
+            i += 1
+            continue
+        item_indent = len(m.group(1))
+        u_val = unquote_yaml(m.group(2))
+        if u_val not in target_urls:
+            i += 1
+            continue
+        block_end = _find_block_end(lines, i, item_indent)
+        del lines[i:block_end]
+        removed += 1
+
+    if not removed:
+        return 0
+
+    lines = _prune_empty_widgets_and_columns(lines, is_category_page, page_name, page_slug)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines).rstrip() + "\n")
+    return removed
+
+
 def update_or_remove_feed_in_yaml(
     path: str,
     target_url: str,
@@ -1066,9 +1477,10 @@ def touch_glance_yml_for_watcher(config_dir: str) -> None:
 
 def sync_all_glance_aux_files(config_dir: str) -> list[dict]:
     categories = list_category_pages(config_dir)
-    sync_home_nav_bookmarks(config_dir, categories)
-    regenerate_subscriptions_yml(config_dir)
-    touch_glance_yml_for_watcher(config_dir)
+    if EDITION != "desktop":
+        sync_home_nav_bookmarks(config_dir, categories)
+        regenerate_subscriptions_yml(config_dir)
+        touch_glance_yml_for_watcher(config_dir)
     return categories
 
 
@@ -1204,6 +1616,71 @@ def parse_opml_xml(opml_text: str, default_category: str = "Imported") -> list[d
     return extracted
 
 
+def parse_batch_feed_input(raw_text: str, default_category: str = "Imported") -> tuple[list[dict], list[dict]]:
+    text = (raw_text or "").strip()
+    if not text:
+        return [], []
+
+    head_lower = text[:4096].lower()
+    if "<opml" in head_lower or ("<outline" in head_lower and "xmlurl" in head_lower):
+        parsed = parse_opml_xml(text, default_category)
+        return parsed, []
+
+    valid: list[dict] = []
+    invalid: list[dict] = []
+    seen_urls: set[str] = set()
+
+    for line_no, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line or line.startswith("#") or line.startswith("//"):
+            continue
+
+        md_match = re.search(r"\[([^\]]+)\]\((https?://[^\s)]+)\)", line, re.I)
+        if md_match:
+            title_cand = md_match.group(1).strip()
+            url_cand = md_match.group(2).strip()
+            if url_cand not in seen_urls:
+                seen_urls.add(url_cand)
+                valid.append(
+                    {
+                        "category": default_category,
+                        "title": title_cand,
+                        "url": url_cand,
+                    }
+                )
+            continue
+
+        url_matches = list(re.finditer(r"https?://[^\s<>\"',;|)\]]+", line, re.I))
+        if not url_matches:
+            invalid.append({"line": line_no, "raw": line[:140], "reason": "invalid_url"})
+            continue
+
+        if len(url_matches) > 1:
+            for um in url_matches:
+                u = um.group(0).rstrip(".,;)")
+                if u and u not in seen_urls:
+                    seen_urls.add(u)
+                    valid.append({"category": default_category, "title": "", "url": u})
+            continue
+
+        um = url_matches[0]
+        url_cand = um.group(0).rstrip(".,;)")
+        rem = (line[: um.start()] + " " + line[um.end() :]).strip()
+        rem = re.sub(r"^[-*•\d.)\s]+", "", rem).strip()
+        rem = rem.strip(" \t,|—–-:")
+        if url_cand not in seen_urls:
+            seen_urls.add(url_cand)
+            valid.append(
+                {
+                    "category": default_category,
+                    "title": rem,
+                    "url": url_cand,
+                }
+            )
+
+    return valid, invalid
+
+
 # ---------------------------------------------------------------------------
 # DB <-> Config Sync & Feed Parsing
 # ---------------------------------------------------------------------------
@@ -1216,6 +1693,21 @@ def sync_config_to_db(force: bool = False) -> int:
     max_mtime = max((os.path.getmtime(p) for p in ymls), default=0.0)
     if not force and max_mtime <= _last_config_mtime and _last_config_mtime > 0:
         return 0
+
+    if not force and max_mtime > 0:
+        conn = connect_db()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'config_sync_mtime'").fetchone()
+            cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM feeds WHERE active = 1").fetchone()
+            saved_mtime = float(row["value"]) if (row and row["value"]) else 0.0
+            active_cnt = int(cnt_row["cnt"] or 0) if cnt_row else 0
+            if active_cnt > 0 and abs(max_mtime - saved_mtime) < 1e-4:
+                _last_config_mtime = max_mtime
+                return active_cnt
+        except Exception:
+            pass
+        finally:
+            conn.close()
 
     feeds = parse_config_feeds(CONFIG_DIR)
     with _db_write_lock:
@@ -1254,6 +1746,11 @@ def sync_config_to_db(force: bool = False) -> int:
                 )
             else:
                 conn.execute("UPDATE feeds SET active = 0")
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('config_sync_mtime', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (f"{max_mtime:.6f}",),
+            )
             conn.commit()
         finally:
             conn.close()
@@ -1334,7 +1831,82 @@ def sanitize_xml_bytes(raw: bytes) -> ET.Element:
         return ET.fromstring(txt)
 
 
+def _parse_json_feed_bytes(raw: bytes, feed_url: str) -> tuple[str, str, list[dict]] | None:
+    stripped = raw.lstrip(b"\xef\xbb\xbf \t\r\n")
+    if not stripped.startswith(b"{"):
+        return None
+    try:
+        doc = json.loads(stripped.decode("utf-8", "replace"))
+    except Exception:
+        return None
+    if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
+        return None
+
+    now = int(time.time())
+    feed_title = str(doc.get("title") or "").strip()
+    site_url = str(doc.get("home_page_url") or "").strip()
+    if site_url:
+        site_url = urllib.parse.urljoin(feed_url, site_url)
+
+    parsed_items: list[dict] = []
+    for idx, it in enumerate(doc["items"][:MAX_ITEMS_PER_FEED]):
+        if not isinstance(it, dict):
+            continue
+        guid = str(it.get("id") or "").strip()
+        link = str(it.get("url") or it.get("external_url") or "").strip()
+        if link:
+            link = urllib.parse.urljoin(feed_url, link)
+        title = html.unescape(str(it.get("title") or "").strip())
+        content_html = str(it.get("content_html") or "").strip()
+        content_text = str(it.get("content_text") or "").strip()
+        summary_raw = str(it.get("summary") or "").strip()
+
+        author = ""
+        authors_list = it.get("authors")
+        if isinstance(authors_list, list) and authors_list:
+            first_a = authors_list[0]
+            if isinstance(first_a, dict):
+                author = str(first_a.get("name") or "").strip()
+        if not author and isinstance(it.get("author"), dict):
+            author = str(it["author"].get("name") or "").strip()
+
+        body = content_html
+        if not body and content_text:
+            body = "".join(f"<p>{html.escape(p)}</p>" for p in content_text.splitlines() if p.strip())
+        if not body and summary_raw:
+            body = f"<p>{html.escape(summary_raw)}</p>"
+
+        img_url = str(it.get("image") or it.get("banner_image") or "").strip()
+        if img_url:
+            img_url = urllib.parse.urljoin(feed_url, img_url)
+            if img_url not in body:
+                body = f'<p><img src="{html.escape(img_url, quote=True)}" alt=""></p>' + body
+
+        pub_raw = str(it.get("date_published") or it.get("date_modified") or "").strip()
+        pub_ts = parse_timestamp(pub_raw, now - idx)
+        if not title:
+            title = strip_html_to_summary(summary_raw or body, 80) or "(Untitled)"
+
+        parsed_items.append(
+            {
+                "guid": guid or link or title,
+                "title": title,
+                "url": link or feed_url,
+                "author": author,
+                "summary": strip_html_to_summary(summary_raw or body, 160),
+                "content_html": body,
+                "published_at": pub_ts,
+            }
+        )
+
+    return feed_title, site_url, parsed_items
+
+
 def parse_feed_xml(raw: bytes, feed_url: str) -> tuple[str, str, list[dict]]:
+    json_parsed = _parse_json_feed_bytes(raw, feed_url)
+    if json_parsed is not None:
+        return json_parsed
+
     root = sanitize_xml_bytes(raw)
     rtag = local_tag(root.tag)
     now = int(time.time())
@@ -1535,11 +2107,15 @@ def decode_http_body(raw: bytes, content_encoding: str) -> bytes:
 
 
 def download_feed_raw(
-    url: str, custom_headers: dict | None = None, etag: str = "", last_modified: str = ""
+    url: str,
+    custom_headers: dict | None = None,
+    etag: str = "",
+    last_modified: str = "",
+    timeout_override: int | None = None,
 ) -> tuple[bytes, str, str]:
     headers = {
         "User-Agent": UA,
-        "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+        "Accept": "application/rss+xml, application/atom+xml, application/feed+json, application/xml, text/xml, application/json;q=0.9, */*;q=0.8",
         "Accept-Encoding": "gzip, deflate",
         "Accept-Language": "en-US,en;q=0.9,zh-CN;q=0.8,zh;q=0.7",
     }
@@ -1551,22 +2127,706 @@ def download_feed_raw(
         headers["If-Modified-Since"] = last_modified
 
     req = urllib.request.Request(url, headers=headers)
-    timeout = 28 if url.startswith("http://github-trending:") else FETCH_TIMEOUT_SEC
-    ctx = _SSL_CTX if url.startswith("https://") else None
+    timeout = timeout_override or (28 if url.startswith("http://github-trending:") else FETCH_TIMEOUT_SEC)
+    ctx = _get_ssl_ctx(True) if url.startswith("https://") else None
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
             raw = decode_http_body(resp.read(4 * 1024 * 1024), resp.headers.get("Content-Encoding", ""))
             return raw, (resp.headers.get("ETag") or ""), (resp.headers.get("Last-Modified") or "")
     except urllib.error.URLError as ssl_err:
         if url.startswith("https://") and isinstance(ssl_err.reason, ssl.SSLCertVerificationError):
-            with urllib.request.urlopen(req, timeout=timeout, context=_SSL_UNVERIFIED_CTX) as resp:
+            with urllib.request.urlopen(req, timeout=timeout, context=_get_ssl_ctx(False)) as resp:
                 raw = decode_http_body(resp.read(4 * 1024 * 1024), resp.headers.get("Content-Encoding", ""))
                 return raw, (resp.headers.get("ETag") or ""), (resp.headers.get("Last-Modified") or "")
         raise
 
 
+class _FeedLinkParser(html.parser.HTMLParser):
+    FEED_MIME_HINTS = (
+        "application/rss+xml",
+        "application/atom+xml",
+        "application/feed+json",
+        "application/rdf+xml",
+        "application/xml",
+        "text/xml",
+    )
+
+    def __init__(self, base_url: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.base_url = base_url
+        self.in_title = False
+        self.page_title_parts: list[str] = []
+        self.feeds: list[dict] = []
+        self._seen: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        if t == "title":
+            self.in_title = True
+            return
+        if t != "link":
+            return
+        amap = {k.lower(): (v or "").strip() for k, v in attrs}
+        rel_tokens = amap.get("rel", "").lower().split()
+        ltype = amap.get("type", "").lower()
+        href = amap.get("href", "")
+        if not href:
+            return
+        is_alt_feed = ("alternate" in rel_tokens or "feed" in rel_tokens) and any(
+            m in ltype for m in self.FEED_MIME_HINTS
+        )
+        if not is_alt_feed and ("alternate" in rel_tokens and re.search(r"\.(rss|atom|xml)(\?|$)", href, re.I)):
+            is_alt_feed = True
+        if is_alt_feed:
+            full_url = urllib.parse.urljoin(self.base_url, href)
+            if full_url.startswith(("http://", "https://")) and full_url not in self._seen:
+                self._seen.add(full_url)
+                self.feeds.append(
+                    {
+                        "url": full_url,
+                        "title": amap.get("title", "").strip(),
+                        "type": ltype or "application/rss+xml",
+                    }
+                )
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "title":
+            self.in_title = False
+
+    def handle_data(self, data: str) -> None:
+        if self.in_title and len(self.page_title_parts) < 8:
+            self.page_title_parts.append(data)
+
+    @property
+    def page_title(self) -> str:
+        return re.sub(r"\s+", " ", "".join(self.page_title_parts)).strip()
+
+
+def discover_feeds_from_html_bytes(raw: bytes, page_url: str) -> tuple[str, list[dict]]:
+    text = raw[:512 * 1024].decode("utf-8", "replace")
+    parser = _FeedLinkParser(page_url)
+    try:
+        parser.feed(text)
+    except Exception:
+        pass
+
+    candidates = list(parser.feeds)
+    seen = {c["url"] for c in candidates}
+    parsed_u = urllib.parse.urlparse(page_url)
+    host = (parsed_u.hostname or "").lower()
+    path_parts = [p for p in parsed_u.path.split("/") if p]
+
+    def _push(u: str, label: str = "") -> None:
+        if u not in seen:
+            seen.add(u)
+            candidates.append({"url": u, "title": label, "type": "rule"})
+
+    if host in ("github.com", "www.github.com") and len(path_parts) >= 2:
+        owner, repo = path_parts[0], path_parts[1]
+        if owner not in ("orgs", "topics", "trending", "settings", "marketplace", "explore"):
+            _push(f"https://github.com/{owner}/{repo}/releases.atom", f"{owner}/{repo} Releases")
+            _push(f"https://github.com/{owner}/{repo}/commits.atom", f"{owner}/{repo} Commits")
+    elif host.endswith("reddit.com") and len(path_parts) >= 2 and path_parts[0] == "r":
+        _push(f"https://www.reddit.com/r/{path_parts[1]}/.rss", f"r/{path_parts[1]}")
+    elif host in ("youtube.com", "www.youtube.com", "m.youtube.com"):
+        m_ch = re.search(r'"(?:channelId|externalId)"\s*:\s*"(UC[A-Za-z0-9_-]{20,})"', text)
+        if not m_ch and len(path_parts) >= 2 and path_parts[0] == "channel":
+            if path_parts[1].startswith("UC"):
+                _push(
+                    f"https://www.youtube.com/feeds/videos.xml?channel_id={path_parts[1]}",
+                    parser.page_title or "YouTube Channel",
+                )
+        elif m_ch:
+            cid = m_ch.group(1)
+            _push(
+                f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}",
+                parser.page_title or "YouTube Channel",
+            )
+
+    if not candidates and parsed_u.scheme in ("http", "https") and parsed_u.netloc:
+        origin = f"{parsed_u.scheme}://{parsed_u.netloc}"
+        base_clean = page_url.rstrip("/")
+        for suffix in ("/feed", "/rss.xml", "/atom.xml", "/index.xml", "/feed.xml"):
+            _push(base_clean + suffix)
+            if base_clean != origin:
+                _push(origin + suffix)
+
+    return parser.page_title, candidates
+
+
+def resolve_feed_or_webpage(
+    url: str, lang: str = "en"
+) -> tuple[str, str, str, list[dict], str, str, list[dict]]:
+    """Fetch `url` directly as RSS/Atom/JSON; if HTML webpage, auto-discover `<link>` feed.
+
+    Returns (final_feed_url, feed_title, site_url, items, etag, last_mod, all_candidates).
+    """
+    is_wx, wx_fakeid, wx_canon = normalize_wechat_mp_feed_url(url)
+    if is_wx:
+        res = fetch_wechat_mp_feed(
+            {"id": short_hash(wx_canon), "url": wx_canon, "title": "", "last_checked_at": 0, "initial_synced": 0},
+            force=True,
+        )
+        if res["status"] == "error":
+            raise ValueError(res.get("error") or "WeChat MP fetch failed")
+        return (
+            wx_canon,
+            res.get("feed_title") or f"公众号 {wx_fakeid[:8]}",
+            "https://mp.weixin.qq.com",
+            res.get("items") or [],
+            "",
+            "",
+            [],
+        )
+
+    check_url_ssrf_safe(url, lang)
+    raw, etag, last_mod = download_feed_raw(url)
+    try:
+        feed_title, site_url, items = parse_feed_xml(raw, url)
+        return url, feed_title, site_url, items, etag, last_mod, [{"url": url, "title": feed_title}]
+    except Exception as first_exc:
+        head_snip = raw[:2048].lstrip().lower()
+        looks_html = head_snip.startswith((b"<!doctype html", b"<html")) or b"<head" in head_snip or b"<link" in head_snip
+        if not looks_html:
+            raise first_exc
+
+        page_title, candidates = discover_feeds_from_html_bytes(raw, url)
+        for cand in candidates[:5]:
+            c_url = cand["url"]
+            try:
+                check_url_ssrf_safe(c_url, lang)
+                c_raw, c_etag, c_mod = download_feed_raw(c_url, timeout_override=6)
+                f_title, s_url, f_items = parse_feed_xml(c_raw, c_url)
+                resolved_title = f_title or cand.get("title") or page_title or domain_of(c_url)
+                return c_url, resolved_title, (s_url or url), f_items, c_etag, c_mod, candidates
+            except Exception:
+                continue
+        raise ValueError(
+            msg_i18n(
+                lang,
+                "No RSS/Atom/JSON feed detected on this webpage",
+                "未在该网页上探测到可用的 RSS / Atom / JSON 订阅源",
+            )
+        ) from first_exc
+
+
+# ---------------------------------------------------------------------------
+# Rankings Discovery (Curated Offline Leaderboards + Live Feedly Subscriber Search)
+# ---------------------------------------------------------------------------
+
+
+def _search_feedly_public_rankings(query_str: str, lang: str = "zh", count: int = 28) -> list[dict]:
+    q_clean = query_str.strip()
+    if not q_clean:
+        return []
+    cache_key = "feedly_rank::" + short_hash(f"{lang}::{q_clean.lower()}")
+    now = int(time.time())
+
+    conn = connect_db()
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (cache_key,)).fetchone()
+        if row and row["value"]:
+            try:
+                cached = json.loads(row["value"])
+                if isinstance(cached, dict) and now - int(cached.get("ts") or 0) < 86400:
+                    return cached.get("items") or []
+            except Exception:
+                pass
+    finally:
+        conn.close()
+
+    locale = "zh_CN" if lang == "zh" else "en"
+    api_url = (
+        "https://cloud.feedly.com/v3/search/feeds?"
+        + urllib.parse.urlencode({"query": q_clean, "count": str(count), "locale": locale})
+    )
+    req = urllib.request.Request(
+        api_url,
+        headers={"User-Agent": UA, "Accept": "application/json", "Accept-Encoding": "gzip, deflate"},
+    )
+    with urllib.request.urlopen(req, timeout=5, context=_get_ssl_ctx(True)) as resp:
+        raw = decode_http_body(resp.read(1024 * 1024), resp.headers.get("Content-Encoding", ""))
+    doc = json.loads(raw.decode("utf-8", "replace"))
+    results = doc.get("results") if isinstance(doc, dict) else []
+    if not isinstance(results, list):
+        return []
+
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        fid = str(item.get("feedId") or "").strip()
+        f_url = fid[5:] if fid.startswith("feed/") else fid
+        if not f_url.startswith(("http://", "https://")) or f_url in seen:
+            continue
+        seen.add(f_url)
+        site_u = str(item.get("website") or "").strip() or infer_site_url(f_url)
+        desc = strip_html_to_summary(str(item.get("description") or ""), 140)
+        subs = max(0, int(item.get("subscribers") or 0))
+        vel = round(float(item.get("velocity") or 0.0), 1)
+        out.append(
+            {
+                "title": str(item.get("title") or "").strip() or domain_of(site_u or f_url) or f_url,
+                "url": f_url,
+                "siteUrl": site_u,
+                "domain": domain_of(site_u or f_url),
+                "subscribers": subs,
+                "velocity": vel,
+                "desc": desc,
+            }
+        )
+
+    out.sort(key=lambda x: x["subscribers"], reverse=True)
+    if out:
+        with _db_write_lock:
+            conn = connect_db()
+            try:
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (cache_key, json.dumps({"ts": now, "items": out}, ensure_ascii=False)),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+    return out
+
+
+def query_feed_rankings(
+    conn: sqlite3.Connection, category_id: str = "zh-top", query_str: str = "", live: bool = False, lang: str = "zh"
+) -> dict:
+    subscribed_urls = {
+        r["url"] for r in conn.execute("SELECT url FROM feeds WHERE active = 1").fetchall()
+    }
+    cats_meta = [
+        {
+            "id": c["id"],
+            "icon": c["icon"],
+            "nameZh": c["nameZh"],
+            "nameEn": c["nameEn"],
+            "descZh": c["descZh"],
+            "descEn": c["descEn"],
+            "count": len(c["feeds"]),
+        }
+        for c in RANKING_CATEGORIES
+    ]
+
+    q_clean = query_str.strip()
+    source_type = "curated"
+    items_raw: list[dict] = []
+
+    if q_clean or live:
+        effective_q = q_clean or FEEDLY_TOPIC_QUERIES.get(category_id, "#tech")
+        try:
+            items_raw = _search_feedly_public_rankings(effective_q, lang=lang)
+            if items_raw:
+                source_type = "live"
+        except Exception:
+            items_raw = []
+
+        if not items_raw and q_clean:
+            ql = q_clean.lower()
+            seen_u: set[str] = set()
+            for cat in RANKING_CATEGORIES:
+                for fd in cat["feeds"]:
+                    if fd["url"] in seen_u:
+                        continue
+                    hay = f"{fd['title']} {fd['url']} {fd.get('descZh', '')} {fd.get('descEn', '')}".lower()
+                    if ql in hay:
+                        seen_u.add(fd["url"])
+                        items_raw.append(fd)
+
+    if not items_raw and not q_clean:
+        cat_obj = next((c for c in RANKING_CATEGORIES if c["id"] == category_id), RANKING_CATEGORIES[0])
+        items_raw = list(cat_obj["feeds"])
+
+    items_raw.sort(key=lambda x: int(x.get("subscribers") or 0), reverse=True)
+    ranked_out: list[dict] = []
+    for idx, fd in enumerate(items_raw, start=1):
+        u = fd["url"]
+        s_url = fd.get("siteUrl") or infer_site_url(u)
+        desc = fd.get("desc") or (fd.get("descZh") if lang == "zh" else fd.get("descEn")) or ""
+        ranked_out.append(
+            {
+                "rank": idx,
+                "title": fd["title"],
+                "url": u,
+                "siteUrl": s_url,
+                "domain": fd.get("domain") or domain_of(s_url or u),
+                "subscribers": int(fd.get("subscribers") or 0),
+                "velocity": round(float(fd.get("velocity") or 0.0), 1),
+                "desc": desc,
+                "isSubscribed": u in subscribed_urls,
+            }
+        )
+
+    return {
+        "ok": True,
+        "source": source_type,
+        "category": category_id,
+        "query": q_clean,
+        "categories": cats_meta,
+        "items": ranked_out,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Lightweight Dual-Channel WeChat Official Account Engine & Media Proxy
+# ---------------------------------------------------------------------------
+
+
+def parse_wechat_article_meta(article_url: str, lang: str = "zh") -> dict:
+    check_url_ssrf_safe(article_url, lang)
+    p = urllib.parse.urlparse(article_url)
+    host = (p.hostname or "").lower()
+    if host not in ("mp.weixin.qq.com", "weixin.qq.com"):
+        raise ValueError(msg_i18n(lang, "Not a mp.weixin.qq.com article link", "请输入 mp.weixin.qq.com 微信公众号文章链接"))
+
+    raw, _, _ = download_feed_raw(article_url, timeout_override=10)
+    text = raw.decode("utf-8", "replace")
+
+    nickname = ""
+    for pat in (
+        r'var\s+nickname\s*=\s*htmlDecode\(["\']([^"\']+)["\']\)',
+        r'var\s+nickname\s*=\s*["\']([^"\']+)["\']',
+        r'<meta\s+property=["\']og:article:author["\']\s+content=["\']([^"\']+)["\']',
+        r'id=["\']js_name["\'][^>]*>\s*([^<]+?)\s*<',
+        r'class=["\']profile_nickname["\'][^>]*>\s*([^<]+?)\s*<',
+    ):
+        m = re.search(pat, text, re.I | re.S)
+        if m and m.group(1).strip():
+            nickname = html.unescape(m.group(1).strip())
+            break
+
+    biz = ""
+    qs = urllib.parse.parse_qs(p.query)
+    if qs.get("__biz"):
+        biz = qs["__biz"][0].strip()
+    if not biz:
+        m_biz = re.search(r'var\s+biz\s*=\s*["\']([A-Za-z0-9=+/]+)["\']', text)
+        if m_biz:
+            biz = m_biz.group(1).strip()
+
+    art_title = ""
+    m_title = re.search(r'<meta\s+property=["\']og:title["\']\s+content=["\']([^"\']+)["\']', text, re.I)
+    if m_title:
+        art_title = html.unescape(m_title.group(1).strip())
+
+    return {
+        "accountName": nickname,
+        "biz": biz,
+        "articleTitle": art_title,
+        "articleUrl": article_url,
+    }
+
+
+def _wechat_mp_api_get(endpoint_path: str, params: dict, token: str, cookie: str) -> dict:
+    global _last_wechat_mp_req_ts
+    with _wechat_mp_fetch_lock:
+        elapsed = time.time() - _last_wechat_mp_req_ts
+        if elapsed < 1.15:
+            time.sleep(1.15 - elapsed)
+        q = dict(params, token=token, lang="zh_CN", f="json", ajax="1")
+        url = f"https://mp.weixin.qq.com{endpoint_path}?" + urllib.parse.urlencode(q)
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": UA,
+                "Accept": "application/json, text/javascript, */*; q=0.01",
+                "Accept-Encoding": "gzip, deflate",
+                "Referer": f"https://mp.weixin.qq.com/cgi-bin/home?t=home/index&lang=zh_CN&token={urllib.parse.quote(token)}",
+                "X-Requested-With": "XMLHttpRequest",
+                "Cookie": cookie,
+            },
+        )
+        with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_SEC, context=_get_ssl_ctx(True)) as resp:
+            raw = decode_http_body(resp.read(2 * 1024 * 1024), resp.headers.get("Content-Encoding", ""))
+        _last_wechat_mp_req_ts = time.time()
+    doc = json.loads(raw.decode("utf-8", "replace"))
+    return doc if isinstance(doc, dict) else {}
+
+
+def _mark_wechat_mp_status(status: str, err_msg: str = "") -> None:
+    with _db_write_lock:
+        conn = connect_db()
+        try:
+            cfg = get_wechat_config(conn)
+            cfg["mpStatus"] = status
+            cfg["mpLastError"] = err_msg[:180]
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('wechat_config', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (json.dumps(cfg, ensure_ascii=False),),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def wechat_mp_search_accounts(query: str, token: str, cookie: str, lang: str = "zh") -> list[dict]:
+    doc = _wechat_mp_api_get(
+        "/cgi-bin/searchbiz",
+        {"action": "search_biz", "begin": "0", "count": "6", "query": query},
+        token=token,
+        cookie=cookie,
+    )
+    base_resp = doc.get("base_resp") or {}
+    ret = int(base_resp.get("ret", -1))
+    if ret in (200003, 200040):
+        _mark_wechat_mp_status("expired", "session expired")
+        raise ValueError(
+            msg_i18n(
+                lang,
+                "WeChat MP session expired. Please refresh credentials in Settings or via Chrome Extension.",
+                "微信公众平台登录凭证已过期，请在设置页更新或通过 Chrome 插件一键同步凭证。",
+            )
+        )
+    if ret == 200013:
+        raise ValueError(
+            msg_i18n(
+                lang,
+                "WeChat MP rate limit triggered. Please wait a while before searching again.",
+                "触发微信公众平台频率保护，请稍后再试。",
+            )
+        )
+    if ret != 0:
+        err_m = str(base_resp.get("err_msg") or f"ret={ret}")
+        raise ValueError(msg_i18n(lang, f"WeChat MP error: {err_m}", f"公众平台接口返回异常: {err_m}"))
+
+    _mark_wechat_mp_status("ok", "")
+    out: list[dict] = []
+    for item in doc.get("list") or []:
+        if not isinstance(item, dict):
+            continue
+        fakeid = str(item.get("fakeid") or "").strip()
+        nickname = str(item.get("nickname") or "").strip()
+        if not fakeid or not nickname:
+            continue
+        feed_url = WECHAT_MP_FEED_PREFIX + urllib.parse.quote(fakeid, safe="")
+        out.append(
+            {
+                "channel": "mp-direct",
+                "fakeid": fakeid,
+                "title": nickname,
+                "alias": str(item.get("alias") or "").strip(),
+                "signature": str(item.get("signature") or "").strip(),
+                "avatar": str(item.get("round_head_img") or "").strip(),
+                "url": feed_url,
+            }
+        )
+    return out
+
+
+def fetch_wechat_mp_feed(feed_row: dict, force: bool = False) -> dict:
+    fid = feed_row["id"]
+    is_wx, fakeid, canon_url = normalize_wechat_mp_feed_url(feed_row["url"])
+    if not is_wx or not fakeid:
+        return {"feed_id": fid, "status": "error", "error": "Invalid WeChat MP fakeid"}
+
+    conn = connect_db()
+    try:
+        cfg = get_wechat_config(conn)
+    finally:
+        conn.close()
+
+    token = str(cfg.get("mpToken") or "").strip()
+    cookie = str(cfg.get("mpCookie") or "").strip()
+    if not token or not cookie:
+        return {
+            "feed_id": fid,
+            "status": "error",
+            "error": "未配置微信公众平台凭证（请在设置页或 Chrome 插件同步）",
+        }
+
+    min_interval_sec = max(15, int(cfg.get("minSyncIntervalMin") or 60)) * 60
+    last_checked = int(feed_row.get("last_checked_at") or 0)
+    now = int(time.time())
+    if not force and last_checked > 0 and (now - last_checked) < min_interval_sec:
+        return {"feed_id": fid, "status": "not_modified"}
+
+    try:
+        doc = _wechat_mp_api_get(
+            "/cgi-bin/appmsg",
+            {
+                "action": "list_ex",
+                "begin": "0",
+                "count": "6",
+                "fakeid": fakeid,
+                "type": "9",
+                "query": "",
+            },
+            token=token,
+            cookie=cookie,
+        )
+        base_resp = doc.get("base_resp") or {}
+        ret = int(base_resp.get("ret", -1))
+
+        raw_articles = doc.get("app_msg_list")
+        if ret != 0 or not isinstance(raw_articles, list):
+            # Fallback to appmsgpublish endpoint used by newer MP accounts
+            doc2 = _wechat_mp_api_get(
+                "/cgi-bin/appmsgpublish",
+                {
+                    "sub": "list",
+                    "sub_action": "list_ex",
+                    "begin": "0",
+                    "count": "5",
+                    "fakeid": fakeid,
+                    "type": "101_1",
+                    "free_publish_type": "1",
+                },
+                token=token,
+                cookie=cookie,
+            )
+            br2 = doc2.get("base_resp") or {}
+            ret2 = int(br2.get("ret", -1))
+            if ret2 in (200003, 200040) or ret in (200003, 200040):
+                _mark_wechat_mp_status("expired", "session expired")
+                return {"feed_id": fid, "status": "error", "error": "公众号登录态已过期，请刷新凭证"}
+            if ret2 == 200013 or ret == 200013:
+                return {"feed_id": fid, "status": "error", "error": "触发微信频率限制，已自动退避"}
+            if ret2 != 0:
+                return {"feed_id": fid, "status": "error", "error": f"MP ret={ret2}"}
+
+            raw_articles = []
+            pub_page_str = doc2.get("publish_page")
+            if isinstance(pub_page_str, str) and pub_page_str:
+                pub_page = json.loads(pub_page_str)
+                for p_item in pub_page.get("publish_list") or []:
+                    p_info_str = p_item.get("publish_info") if isinstance(p_item, dict) else ""
+                    if isinstance(p_info_str, str) and p_info_str:
+                        p_info = json.loads(p_info_str)
+                        for ex in p_info.get("appmsgex") or []:
+                            if isinstance(ex, dict):
+                                raw_articles.append(ex)
+
+        _mark_wechat_mp_status("ok", "")
+        parsed_items: list[dict] = []
+        for idx, art in enumerate(raw_articles or []):
+            if not isinstance(art, dict):
+                continue
+            link = str(art.get("link") or "").strip()
+            if link.startswith("http://mp.weixin.qq.com"):
+                link = "https://" + link[len("http://") :]
+            title = html.unescape(str(art.get("title") or "").strip())
+            if not title or not link:
+                continue
+            aid = str(art.get("aid") or art.get("appmsgid") or link)
+            digest = html.unescape(str(art.get("digest") or "").strip())
+            cover = str(art.get("cover") or art.get("pic_cdn_url_235_1") or "").strip()
+            pub_ts = int(art.get("update_time") or art.get("create_time") or (now - idx))
+            author = str(art.get("author_name") or "").strip()
+
+            body_parts: list[str] = []
+            if cover.startswith(("http://", "https://")):
+                body_parts.append(f'<p><img src="{html.escape(cover, quote=True)}" alt=""></p>')
+            if digest:
+                body_parts.append(f"<p>{html.escape(digest)}</p>")
+
+            parsed_items.append(
+                {
+                    "guid": aid,
+                    "title": title,
+                    "url": link,
+                    "author": author,
+                    "summary": digest[:160],
+                    "content_html": "".join(body_parts),
+                    "published_at": min(pub_ts, now + 60),
+                }
+            )
+
+        return {
+            "feed_id": fid,
+            "status": "ok",
+            "feed_title": feed_row.get("title") or "",
+            "site_url": "https://mp.weixin.qq.com",
+            "etag": "",
+            "last_modified": "",
+            "items": parsed_items[:MAX_ITEMS_PER_FEED],
+            "initial_synced": feed_row.get("initial_synced", 0),
+        }
+    except Exception as exc:
+        return {"feed_id": fid, "status": "error", "error": str(exc)[:180]}
+
+
+def fetch_wechat_bridge_feeds(bridge_url: str, auth_code: str = "", lang: str = "zh") -> list[dict]:
+    base = bridge_url.strip().rstrip("/")
+    if not base:
+        raise ValueError(msg_i18n(lang, "Bridge service URL is not configured", "尚未配置桥接服务地址"))
+
+    headers = {"User-Agent": UA, "Accept": "application/json, application/atom+xml, */*"}
+    if auth_code:
+        headers["Authorization"] = auth_code
+
+    # Probe WeWe-RSS / we-mp-rss JSON feed directory `/feeds`
+    list_url = f"{base}/feeds"
+    check_url_ssrf_safe(list_url, lang)
+    req = urllib.request.Request(list_url, headers=headers)
+    ctx = _get_ssl_ctx(True) if list_url.startswith("https://") else None
+    with urllib.request.urlopen(req, timeout=8, context=ctx) as resp:
+        raw = decode_http_body(resp.read(2 * 1024 * 1024), resp.headers.get("Content-Encoding", ""))
+
+    doc = json.loads(raw.decode("utf-8", "replace"))
+    entries_list = doc if isinstance(doc, list) else (doc.get("data") or doc.get("feeds") or [])
+    if not isinstance(entries_list, list):
+        return []
+
+    out: list[dict] = []
+    for item in entries_list:
+        if not isinstance(item, dict):
+            continue
+        mp_id = str(item.get("id") or item.get("mp_id") or "").strip()
+        name = str(item.get("name") or item.get("mp_name") or item.get("title") or "").strip()
+        direct_rss = str(item.get("rss_url") or item.get("url") or "").strip()
+        if not direct_rss and mp_id:
+            direct_rss = f"{base}/feeds/{urllib.parse.quote(mp_id)}.atom"
+        elif direct_rss and not direct_rss.startswith(("http://", "https://")):
+            direct_rss = f"{base}/{direct_rss.lstrip('/')}"
+        if not direct_rss or not name:
+            continue
+        out.append(
+            {
+                "channel": "bridge",
+                "id": mp_id or short_hash(direct_rss),
+                "title": name,
+                "signature": str(item.get("intro") or item.get("description") or "").strip(),
+                "avatar": str(item.get("cover") or item.get("avatar") or "").strip(),
+                "url": direct_rss,
+            }
+        )
+    return out
+
+
+def fetch_wechat_media_proxy(media_url: str, lang: str = "zh") -> tuple[bytes, str]:
+    parsed = urllib.parse.urlparse(media_url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("Invalid media scheme")
+    host = (parsed.hostname or "").strip().lower()
+    if not (host in WECHAT_MEDIA_ALLOWED_HOSTS or host.endswith(".qpic.cn") or host.endswith(".qlogo.cn")):
+        raise PermissionError("Host not in WeChat media proxy allowlist")
+    check_url_ssrf_safe(media_url, lang)
+
+    req = urllib.request.Request(
+        media_url,
+        headers={
+            "User-Agent": UA,
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        },
+    )
+    ctx = _get_ssl_ctx(True) if media_url.startswith("https://") else None
+    with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
+        ctype = (resp.headers.get("Content-Type") or "image/jpeg").split(";", 1)[0].strip()
+        if not ctype.startswith("image/"):
+            ctype = "image/jpeg"
+        data = resp.read(8 * 1024 * 1024)
+    return data, ctype
+
+
 def fetch_single_feed(feed_row: dict, force: bool = False) -> dict:
     url = feed_row["url"]
+    if normalize_wechat_mp_feed_url(url)[0]:
+        return fetch_wechat_mp_feed(feed_row, force=force)
     extra = {}
     try:
         parsed_h = json.loads(feed_row.get("custom_headers") or "{}")
@@ -1795,7 +3055,12 @@ class _ReadableExtractor(html.parser.HTMLParser):
 
         is_noise = t in self.SKIP_TAGS or (
             t not in ("article", "main", "body")
-            and bool(re.search(r"\b(comment|comments|sidebar|footer|navbar|recommend|share|advert|related)\b", cls_id))
+            and bool(
+                re.search(
+                    r"\b(comment|comments|sidebar|footer|navbar|recommend|share|advert|related|js_pc_qr_code|qr_code_pc|mp_profile_iframe|rich_media_tool)\b",
+                    cls_id,
+                )
+            )
         )
         if is_noise:
             if not is_void:
@@ -1804,7 +3069,10 @@ class _ReadableExtractor(html.parser.HTMLParser):
             return
 
         is_main = t in ("article", "main") or bool(
-            re.search(r"\b(post-content|article-content|entry-content|post_body|markdown-body|story-body|cnt_bd)\b", cls_id)
+            re.search(
+                r"\b(post-content|article-content|entry-content|post_body|markdown-body|story-body|cnt_bd|js_content|rich_media_content)\b",
+                cls_id,
+            )
         )
         if not is_void:
             role = "main" if is_main else "normal"
@@ -1874,14 +3142,14 @@ def extract_webpage_html(url: str, lang: str = "en") -> str:
             "Accept-Language": "en-US,en;q=0.9,zh-CN;q=0.8",
         },
     )
-    ctx = _SSL_CTX if url.startswith("https://") else None
+    ctx = _get_ssl_ctx(True) if url.startswith("https://") else None
     try:
         with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_SEC, context=ctx) as resp:
             raw = decode_http_body(resp.read(3 * 1024 * 1024), resp.headers.get("Content-Encoding", ""))
             ctype = resp.headers.get("Content-Type", "")
     except urllib.error.URLError as ssl_err:
         if url.startswith("https://") and isinstance(ssl_err.reason, ssl.SSLCertVerificationError):
-            with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_SEC, context=_SSL_UNVERIFIED_CTX) as resp:
+            with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_SEC, context=_get_ssl_ctx(False)) as resp:
                 raw = decode_http_body(resp.read(3 * 1024 * 1024), resp.headers.get("Content-Encoding", ""))
                 ctype = resp.headers.get("Content-Type", "")
         else:
@@ -2012,9 +3280,16 @@ def query_counts_and_feeds(conn: sqlite3.Connection) -> dict:
     ).fetchone()
 
     lic = get_license_status(conn)
+    ui_settings = get_ui_settings(conn)
+    wechat_st = get_public_wechat_status(conn)
+    ai_st = get_public_ai_status(conn, CONFIG_DIR)
+    notes_row = conn.execute("SELECT COUNT(*) AS cnt FROM highlights").fetchone()
 
     return {
         "license": lic,
+        "uiSettings": ui_settings,
+        "wechat": wechat_st,
+        "ai": ai_st,
         "packs": query_packs_overview(subscribed_urls),
         "categories": categories_out,
         "feeds": feeds_out,
@@ -2024,6 +3299,7 @@ def query_counts_and_feeds(conn: sqlite3.Connection) -> dict:
             "todayTotal": (agg["today_total"] or 0) if agg else 0,
             "todayUnread": (agg["today_unread"] or 0) if agg else 0,
             "starred": (agg["starred_total"] or 0) if agg else 0,
+            "notes": int(notes_row["cnt"] or 0) if notes_row else 0,
         },
         "syncStatus": {
             "syncing": _sync_running,
@@ -2047,6 +3323,8 @@ def build_scope_clause(scope: str, unread_only: bool, query_str: str) -> tuple[s
         params.append(today_cutoff)
     elif scope == "starred":
         clauses.append("e.is_starred = 1")
+    elif scope == "notes":
+        clauses.append("EXISTS (SELECT 1 FROM highlights h WHERE h.entry_id = e.id)")
     elif scope.startswith("feed:"):
         clauses.append("e.feed_id = ?")
         params.append(scope.split(":", 1)[1])
@@ -2076,22 +3354,44 @@ STANDALONE_HTML = """<!DOCTYPE html>
   <title>BriefBox — Personal Intelligence Center</title>
   <style>
     :root, :root[data-bb-theme="midnight-teal"] {
+      color-scheme: dark;
       --bgh: 222; --bgs: 20%; --bgl: 12%; --cm: 1.2; --tsm: 0.9;
-      --color-primary: hsl(172, 55%, 65%);
+      --color-primary: #5ed3c6;
+      --color-primary-contrast: #0f161e;
       --color-positive: hsl(150, 48%, 62%);
       --color-negative: hsl(350, 78%, 70%);
     }
     :root[data-bb-theme="deep-slate"] {
+      color-scheme: dark;
       --bgh: 216; --bgs: 18%; --bgl: 14%; --cm: 1.15; --tsm: 0.95;
-      --color-primary: hsl(210, 75%, 70%);
+      --color-primary: #7ab8f5;
+      --color-primary-contrast: #101823;
       --color-positive: hsl(145, 45%, 60%);
       --color-negative: hsl(355, 70%, 68%);
     }
     :root[data-bb-theme="github-dark"] {
+      color-scheme: dark;
       --bgh: 215; --bgs: 24%; --bgl: 8%; --cm: 1.15; --tsm: 0.45;
-      --color-primary: hsl(212, 95%, 66%);
+      --color-primary: #58a6ff;
+      --color-primary-contrast: #0d1117;
       --color-positive: hsl(132, 55%, 56%);
       --color-negative: hsl(3, 90%, 64%);
+    }
+    :root[data-bb-theme="obsidian"] {
+      color-scheme: dark;
+      --bgh: 225; --bgs: 12%; --bgl: 5%; --cm: 1.2; --tsm: 0.4;
+      --color-primary: #a78bfa;
+      --color-primary-contrast: #090b10;
+      --color-positive: hsl(148, 52%, 58%);
+      --color-negative: hsl(352, 82%, 68%);
+    }
+    :root[data-bb-theme="warm-espresso"] {
+      color-scheme: dark;
+      --bgh: 28; --bgs: 16%; --bgl: 11%; --cm: 1.15; --tsm: 0.7;
+      --color-primary: #f59e0b;
+      --color-primary-contrast: #1b1612;
+      --color-positive: hsl(142, 46%, 58%);
+      --color-negative: hsl(4, 78%, 66%);
     }
     :root {
       --color-background: hsl(var(--bgh), var(--bgs), var(--bgl));
@@ -2108,11 +3408,49 @@ STANDALONE_HTML = """<!DOCTYPE html>
       --color-text-base-muted: hsl(var(--ths), 58%);
       --color-text-subdue: hsl(var(--ths), 42%);
     }
+    :root[data-bb-theme="paper-light"] {
+      color-scheme: light;
+      --color-primary: #0969da;
+      --color-primary-contrast: #ffffff;
+      --color-positive: #1a7f37;
+      --color-negative: #cf222e;
+      --color-background: #f3f5f8;
+      --color-widget-background: #ffffff;
+      --color-widget-background-highlight: #eaeef3;
+      --color-widget-content-border: #d8dee6;
+      --color-popover-background: #ffffff;
+      --color-popover-border: #c8d1dc;
+      --color-separator: #e6ebf1;
+      --color-text-highlight: #111827;
+      --color-text-paragraph: #24292f;
+      --color-text-base: #3b4450;
+      --color-text-base-muted: #57606a;
+      --color-text-subdue: #76808c;
+    }
+    :root[data-bb-theme="warm-sepia"] {
+      color-scheme: light;
+      --color-primary: #b45309;
+      --color-primary-contrast: #ffffff;
+      --color-positive: #15803d;
+      --color-negative: #b91c1c;
+      --color-background: #efe8dc;
+      --color-widget-background: #faf6ee;
+      --color-widget-background-highlight: #e8dfd0;
+      --color-widget-content-border: #d8ccb8;
+      --color-popover-background: #fcf9f2;
+      --color-popover-border: #cbbca4;
+      --color-separator: #e5dccb;
+      --color-text-highlight: #231b12;
+      --color-text-paragraph: #33281d;
+      --color-text-base: #4b3d2e;
+      --color-text-base-muted: #665644;
+      --color-text-subdue: #857460;
+    }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       background: var(--color-background);
       color: var(--color-text-base);
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", sans-serif;
+      font-family: var(--bb-ui-font, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", sans-serif);
       height: 100vh;
       display: flex;
       flex-direction: column;
@@ -2138,16 +3476,17 @@ STANDALONE_HTML = """<!DOCTYPE html>
       letter-spacing: -0.01em;
     }
     .bb-logo-mark {
-      width: 22px;
-      height: 22px;
-      border-radius: 6px;
-      background: var(--color-primary);
-      color: var(--color-background);
+      width: 24px;
+      height: 24px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      font-weight: 800;
-      font-size: 13px;
+      flex-shrink: 0;
+    }
+    .bb-logo-mark svg {
+      width: 24px;
+      height: 24px;
+      display: block;
     }
     .bb-theme-dots {
       display: flex;
@@ -2166,43 +3505,102 @@ STANDALONE_HTML = """<!DOCTYPE html>
       transform: scale(1.12);
       border-color: var(--color-primary);
     }
+    .bb-top-gear {
+      height: 24px;
+      padding: 0 8px;
+      margin-left: 4px;
+      border-radius: 6px;
+      border: 1px solid var(--color-widget-content-border);
+      background: var(--color-widget-background);
+      color: var(--color-text-base);
+      font-size: 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .bb-top-gear:hover {
+      border-color: var(--color-primary);
+      color: var(--color-primary);
+    }
     #briefbox-root {
       flex: 1;
       height: auto !important;
       min-height: 0 !important;
     }
   </style>
-  <link rel="stylesheet" href="/assets/briefbox.css">
-  <script defer src="/assets/briefbox.js"></script>
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
+  <link rel="stylesheet" href="/assets/briefbox.css?v=4">
+  <script defer src="/assets/briefbox.js?v=4"></script>
 </head>
 <body>
   <header class="bb-app-bar">
     <div class="bb-brand">
-      <span class="bb-logo-mark">B</span>
+      <span class="bb-logo-mark" aria-hidden="true">
+        <svg viewBox="0 0 64 64" fill="none">
+          <rect x="3.5" y="3.5" width="57" height="57" rx="14" fill="#0F161E" stroke="#2EC4B6" stroke-width="3"/>
+          <rect x="11" y="14" width="10" height="36" rx="2" fill="#182632"/>
+          <rect x="13" y="19" width="6" height="3.5" rx="1" fill="#38D9C0"/>
+          <rect x="13" y="26.5" width="6" height="3" rx="1" fill="#7691A8"/>
+          <rect x="13" y="33.5" width="6" height="3" rx="1" fill="#7691A8"/>
+          <rect x="23" y="14" width="13" height="36" rx="2" fill="#1E2E3C"/>
+          <rect x="25.2" y="19" width="8.6" height="4.5" rx="1" fill="#38D9C0"/>
+          <rect x="25.2" y="27" width="8.6" height="3.5" rx="1" fill="#E8F1F8"/>
+          <rect x="25.2" y="34" width="8.6" height="3.5" rx="1" fill="#E8F1F8"/>
+          <rect x="38" y="14" width="15" height="36" rx="2" fill="#141F29"/>
+          <rect x="40.5" y="19" width="10" height="4" rx="1" fill="#E8F1F8"/>
+          <rect x="40.5" y="26.5" width="10" height="2.6" rx="0.8" fill="#7691A8"/>
+          <rect x="40.5" y="31.5" width="10" height="2.6" rx="0.8" fill="#7691A8"/>
+          <rect x="40.5" y="36.5" width="10" height="2.6" rx="0.8" fill="#7691A8"/>
+        </svg>
+      </span>
       <span>BriefBox</span>
     </div>
-    <div class="bb-theme-dots" title="Switch Theme">
-      <button class="bb-swatch" data-bb-set-theme="midnight-teal" title="Midnight Teal" style="background:#5ed3c6;"></button>
-      <button class="bb-swatch" data-bb-set-theme="deep-slate" title="Deep Slate" style="background:#7ab8f5;"></button>
-      <button class="bb-swatch" data-bb-set-theme="github-dark" title="GitHub Dark" style="background:#58a6ff;"></button>
+    <div class="bb-theme-dots">
+      <button class="bb-swatch" data-bb-set-theme="midnight-teal" title="Midnight Teal / 午夜青" style="background:#5ed3c6;"></button>
+      <button class="bb-swatch" data-bb-set-theme="deep-slate" title="Deep Slate / 深板岩" style="background:#7ab8f5;"></button>
+      <button class="bb-swatch" data-bb-set-theme="github-dark" title="GitHub Dark / 极夜黑" style="background:#58a6ff;"></button>
+      <button class="bb-swatch" data-bb-set-theme="paper-light" title="Paper Light / 浅色纸感" style="background:#f3f5f8;"></button>
+      <button class="bb-swatch" data-bb-set-theme="warm-sepia" title="Warm Sepia / 羊皮护眼" style="background:#efe8dc;"></button>
+      <button class="bb-top-gear" type="button" data-bb-open-settings="1" title="Settings / 设置">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
     </div>
   </header>
   <div id="briefbox-root" data-api-base=""></div>
   <script>
     (function () {
-      const key = "bb_standalone_theme";
-      const saved = localStorage.getItem(key) || "midnight-teal";
-      function apply(t) {
+      const legacyKey = "bb_standalone_theme";
+      let initialTheme = localStorage.getItem(legacyKey) || "midnight-teal";
+      try {
+        const uiRaw = localStorage.getItem("nnw_ui_settings_v1");
+        if (uiRaw) {
+          const parsed = JSON.parse(uiRaw);
+          if (parsed && parsed.theme && parsed.theme !== "host-default") initialTheme = parsed.theme;
+        }
+      } catch (_) {}
+      function syncSwatches(t) {
         document.documentElement.setAttribute("data-bb-theme", t);
-        localStorage.setItem(key, t);
+        localStorage.setItem(legacyKey, t);
         document.querySelectorAll("[data-bb-set-theme]").forEach((b) => {
           b.classList.toggle("is-active", b.getAttribute("data-bb-set-theme") === t);
         });
       }
-      apply(saved);
+      syncSwatches(initialTheme);
+      window.addEventListener("bb:theme-synced", (ev) => {
+        if (ev.detail && ev.detail.theme) syncSwatches(ev.detail.theme);
+      });
       document.addEventListener("click", (e) => {
         const btn = e.target.closest("[data-bb-set-theme]");
-        if (btn) apply(btn.getAttribute("data-bb-set-theme"));
+        if (btn) {
+          const t = btn.getAttribute("data-bb-set-theme");
+          syncSwatches(t);
+          window.dispatchEvent(new CustomEvent("bb:select-preset-theme", { detail: { theme: t } }));
+          return;
+        }
+        if (e.target.closest("[data-bb-open-settings]")) {
+          window.dispatchEvent(new CustomEvent("bb:open-settings"));
+        }
       });
     })();
   </script>
@@ -2213,6 +3611,12 @@ STANDALONE_HTML = """<!DOCTYPE html>
 
 class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    def handle_one_request(self) -> None:
+        self._body_consumed = False
+        self._cached_json_body: dict | None = None
+        self._suppress_body = False
+        super().handle_one_request()
 
     def _lang(self) -> str:
         h = (self.headers.get("X-Reader-Lang") or "").lower()
@@ -2231,13 +3635,70 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
 
     def _send_cors(self) -> None:
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Token, X-Reader-Lang")
         self.send_header("Access-Control-Allow-Private-Network", "true")
+
+    def _drain_request_body(self) -> bytes:
+        if getattr(self, "_body_consumed", False):
+            return b""
+        self._body_consumed = True
+        headers = getattr(self, "headers", None)
+        if headers is None:
+            return b""
+
+        te = (headers.get("Transfer-Encoding") or "").strip().lower()
+        if "chunked" in te:
+            chunks: list[bytes] = []
+            total = 0
+            max_bytes = 4 * 1024 * 1024
+            try:
+                while True:
+                    size_line = self.rfile.readline(4096)
+                    if not size_line:
+                        self.close_connection = True
+                        break
+                    chunk_hex = size_line.split(b";", 1)[0].strip()
+                    chunk_len = int(chunk_hex, 16)
+                    if chunk_len == 0:
+                        self.rfile.readline(4096)
+                        break
+                    if total + chunk_len > max_bytes:
+                        self.close_connection = True
+                        return b""
+                    data = self.rfile.read(chunk_len)
+                    self.rfile.read(2)  # trailing CRLF
+                    chunks.append(data)
+                    total += len(data)
+                return b"".join(chunks)
+            except Exception:
+                self.close_connection = True
+                return b""
+
+        raw_len = (headers.get("Content-Length") or "").strip()
+        if not raw_len:
+            return b""
+        try:
+            length = int(raw_len)
+        except ValueError:
+            self.close_connection = True
+            return b""
+        if length <= 0:
+            return b""
+        if length > 4 * 1024 * 1024:
+            self.close_connection = True
+            return b""
+        try:
+            return self.rfile.read(length)
+        except Exception:
+            self.close_connection = True
+            return b""
 
     def _send_bytes(
         self, body: bytes, content_type: str, status: int = 200, extra_headers: dict | None = None
     ) -> None:
+        if not getattr(self, "_body_consumed", False):
+            self._drain_request_body()
         try:
             self.send_response(status)
             self._send_cors()
@@ -2245,9 +3706,12 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
             if extra_headers:
                 for k, v in extra_headers.items():
                     self.send_header(k, v)
+            if getattr(self, "close_connection", False):
+                self.send_header("Connection", "close")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            if not getattr(self, "_suppress_body", False):
+                self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -2256,20 +3720,61 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
         self._send_bytes(body, "application/json; charset=utf-8", status, {"Cache-Control": "no-store"})
 
     def _read_json_body(self) -> dict:
-        length = int(self.headers.get("Content-Length") or "0")
-        if length <= 0 or length > 4 * 1024 * 1024:
+        cached = getattr(self, "_cached_json_body", None)
+        if cached is not None:
+            return cached
+        raw = self._drain_request_body()
+        if not raw:
+            self._cached_json_body = {}
             return {}
-        raw = self.rfile.read(length)
         try:
-            return json.loads(raw.decode("utf-8", "replace"))
+            parsed = json.loads(raw.decode("utf-8", "replace"))
+            self._cached_json_body = parsed if isinstance(parsed, dict) else {}
         except Exception:
-            return {}
+            self._cached_json_body = {}
+        return self._cached_json_body
+
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        self.close_connection = True
+        self._body_consumed = True
+        err_text = message or f"HTTP {code}"
+        body = json.dumps({"ok": False, "error": err_text, "status": code}, ensure_ascii=False).encode("utf-8")
+        try:
+            self.send_response(code, message)
+            self._send_cors()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Connection", "close")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if getattr(self, "command", "") != "HEAD" and not getattr(self, "_suppress_body", False):
+                self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def do_OPTIONS(self) -> None:
+        self._drain_request_body()
         self.send_response(204)
         self._send_cors()
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+    def do_HEAD(self) -> None:
+        self._suppress_body = True
+        self.do_GET()
+
+    def _handle_method_not_allowed(self) -> None:
+        self.close_connection = True
+        body = json.dumps({"ok": False, "error": "Method not allowed"}, ensure_ascii=False).encode("utf-8")
+        self._send_bytes(
+            body,
+            "application/json; charset=utf-8",
+            405,
+            {"Allow": "GET, HEAD, POST, OPTIONS", "Cache-Control": "no-store"},
+        )
+
+    do_PUT = _handle_method_not_allowed
+    do_DELETE = _handle_method_not_allowed
+    do_PATCH = _handle_method_not_allowed
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -2325,6 +3830,141 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/proxy/media":
+            media_u = (qs.get("url") or [""])[0].strip()
+            if not media_u:
+                self._send_json({"ok": False, "error": "missing_url"}, 400)
+                return
+            try:
+                img_bytes, ctype = fetch_wechat_media_proxy(media_u, self._lang())
+                self._send_bytes(
+                    img_bytes,
+                    ctype,
+                    200,
+                    {"Cache-Control": "public, max-age=86400"},
+                )
+            except PermissionError as pe:
+                self._send_json({"ok": False, "error": str(pe)}, 403)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)[:160]}, 502)
+            return
+
+        if path == "/api/discover/rankings":
+            cat_id = (qs.get("category") or ["zh-top"])[0].strip() or "zh-top"
+            q_str = (qs.get("q") or [""])[0].strip()
+            live = (qs.get("live") or ["0"])[0] == "1"
+            conn = connect_db()
+            try:
+                data = query_feed_rankings(conn, category_id=cat_id, query_str=q_str, live=live, lang=self._lang())
+            finally:
+                conn.close()
+            self._send_json(data)
+            return
+
+        if path == "/api/wechat/config":
+            conn = connect_db()
+            try:
+                st = get_public_wechat_status(conn)
+            finally:
+                conn.close()
+            self._send_json({"ok": True, "wechat": st})
+            return
+
+        if path == "/api/wechat/bridge/feeds":
+            lang = self._lang()
+            conn = connect_db()
+            try:
+                wcfg = get_wechat_config(conn)
+                sub_urls = {r["url"] for r in conn.execute("SELECT url FROM feeds WHERE active = 1").fetchall()}
+            finally:
+                conn.close()
+            try:
+                b_feeds = fetch_wechat_bridge_feeds(
+                    str(wcfg.get("bridgeUrl") or ""), str(wcfg.get("bridgeAuthCode") or ""), lang
+                )
+                for bf in b_feeds:
+                    bf["isSubscribed"] = bf["url"] in sub_urls
+                self._send_json({"ok": True, "items": b_feeds})
+            except Exception as exc:
+                self._send_json(
+                    {
+                        "ok": False,
+                        "error": msg_i18n(
+                            lang,
+                            f"Could not load feeds from WeChat bridge: {exc}",
+                            f"无法从公众号桥接服务获取订阅列表: {exc}",
+                        )[:180],
+                    },
+                    400,
+                )
+            return
+
+        if path == "/api/settings":
+            conn = connect_db()
+            try:
+                ui_settings = get_ui_settings(conn)
+            finally:
+                conn.close()
+            self._send_json({"ok": True, "uiSettings": ui_settings})
+            return
+
+        if path == "/api/ai/config":
+            conn = connect_db()
+            try:
+                ai_st = get_public_ai_status(conn, CONFIG_DIR)
+            finally:
+                conn.close()
+            self._send_json({"ok": True, "ai": ai_st})
+            return
+
+        if path == "/api/ai/magpie-detect":
+            probe_u = (qs.get("url") or [""])[0].strip()
+            probe = detect_magpie_gateway(probe_u)
+            self._send_json({"ok": True, "magpie": probe})
+            return
+
+        if path == "/api/highlights":
+            eid_q = (qs.get("entry_id") or [""])[0].strip()
+            q_str = (qs.get("q") or [""])[0].strip()
+            color_q = (qs.get("color") or [""])[0].strip()
+            tag_q = (qs.get("tag") or [""])[0].strip()
+            lim = max(1, min(1000, int((qs.get("limit") or ["300"])[0])))
+            conn = connect_db()
+            try:
+                hl_items = list_highlights(
+                    conn, entry_id=eid_q, query_str=q_str, color=color_q, tag=tag_q, limit=lim
+                )
+            finally:
+                conn.close()
+            self._send_json({"ok": True, "highlights": hl_items})
+            return
+
+        if path == "/api/highlights/export":
+            fmt = (qs.get("format") or ["md"])[0].strip().lower()
+            eid_q = (qs.get("entry_id") or [""])[0].strip()
+            conn = connect_db()
+            try:
+                hl_items = list_highlights(conn, entry_id=eid_q, limit=1000)
+            finally:
+                conn.close()
+            if fmt == "json":
+                payload = json.dumps({"highlights": hl_items}, ensure_ascii=False, indent=2).encode("utf-8")
+                self._send_bytes(
+                    payload,
+                    "application/json; charset=utf-8",
+                    200,
+                    {"Content-Disposition": 'attachment; filename="briefbox-notes.json"'},
+                )
+            else:
+                md_str = export_highlights_markdown(hl_items)
+                self._send_bytes(
+                    md_str.encode("utf-8"),
+                    "text/markdown; charset=utf-8",
+                    200,
+                    {"Content-Disposition": 'attachment; filename="briefbox-notes.md"'},
+                )
+            return
+
         if path == "/api/bootstrap":
             conn = connect_db()
             try:
@@ -2350,7 +3990,8 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
                         e.id, e.feed_id, e.title, e.url, e.author, e.summary,
                         e.published_at, e.is_read, e.is_starred,
                         f.title AS feed_title, f.site_url AS feed_site_url,
-                        f.category AS feed_category, f.category_slug AS feed_category_slug
+                        f.category AS feed_category, f.category_slug AS feed_category_slug,
+                        (SELECT COUNT(*) FROM highlights h WHERE h.entry_id = e.id) AS note_count
                     FROM entries e
                     JOIN feeds f ON f.id = e.feed_id
                     WHERE {where_sql}
@@ -2377,6 +4018,7 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
                     "publishedAt": r["published_at"],
                     "isRead": bool(r["is_read"]),
                     "isStarred": bool(r["is_starred"]),
+                    "noteCount": int(r["note_count"] or 0),
                 }
                 for r in rows
             ]
@@ -2412,9 +4054,50 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
                 if not r:
                     self._send_json({"error": "not_found"}, 404)
                     return
+                entry_highlights = list_highlights(conn, entry_id=eid)
+                cached_sum_row = conn.execute(
+                    "SELECT result_json, model FROM entry_ai_cache WHERE entry_id = ? AND kind = 'summary' ORDER BY created_at DESC LIMIT 1",
+                    (eid,),
+                ).fetchone()
+                cached_ai_summary = None
+                if cached_sum_row and cached_sum_row["result_json"]:
+                    try:
+                        cached_ai_summary = {
+                            "summary": json.loads(cached_sum_row["result_json"]),
+                            "model": cached_sum_row["model"] or "",
+                            "cached": True,
+                        }
+                    except Exception:
+                        pass
                 meta = query_counts_and_feeds(conn) if mark_read else None
             finally:
                 conn.close()
+
+            extracted_html = r["extracted_html"] or ""
+            content_html = r["content_html"] or ""
+            entry_url = r["url"] or ""
+            if (
+                "mp.weixin.qq.com" in entry_url
+                and not extracted_html
+                and len(strip_html_to_summary(content_html, 400)) < 220
+            ):
+                try:
+                    auto_ext = extract_webpage_html(entry_url, self._lang())
+                    if len(strip_html_to_summary(auto_ext, 400)) >= 120:
+                        extracted_html = auto_ext
+                        content_html = auto_ext
+                        with _db_write_lock:
+                            conn2 = connect_db()
+                            try:
+                                conn2.execute(
+                                    "UPDATE entries SET extracted_html = ? WHERE id = ?",
+                                    (auto_ext, eid),
+                                )
+                                conn2.commit()
+                            finally:
+                                conn2.close()
+                except Exception:
+                    pass
 
             payload = {
                 "entry": {
@@ -2431,8 +4114,10 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
                     "publishedAt": r["published_at"],
                     "isRead": bool(r["is_read"]),
                     "isStarred": bool(r["is_starred"]),
-                    "contentHtml": r["content_html"],
-                    "extractedHtml": r["extracted_html"],
+                    "contentHtml": content_html,
+                    "extractedHtml": extracted_html,
+                    "highlights": entry_highlights,
+                    "aiSummary": cached_ai_summary,
                 }
             }
             if meta:
@@ -2519,6 +4204,394 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, **meta})
             return
 
+        if path == "/api/settings":
+            if ADMIN_TOKEN and not self._check_admin_auth():
+                self._send_json(
+                    {
+                        "ok": False,
+                        "authRequired": True,
+                        "error": msg_i18n(lang, "Admin token required", "需要验证管理员口令 (ADMIN_TOKEN)"),
+                    },
+                    401,
+                )
+                return
+            body = self._read_json_body()
+            patch = body.get("uiSettings") if isinstance(body.get("uiSettings"), dict) else body
+            with _db_write_lock:
+                conn = connect_db()
+                try:
+                    updated = save_ui_settings(conn, patch if isinstance(patch, dict) else {})
+                    conn.commit()
+                finally:
+                    conn.close()
+            self._send_json({"ok": True, "uiSettings": updated})
+            return
+
+        if path == "/api/ai/config":
+            if ADMIN_TOKEN and not self._check_admin_auth():
+                self._send_json(
+                    {
+                        "ok": False,
+                        "authRequired": True,
+                        "error": msg_i18n(lang, "Admin token required", "需要验证管理员口令 (ADMIN_TOKEN)"),
+                    },
+                    401,
+                )
+                return
+            body = self._read_json_body()
+            with _db_write_lock:
+                conn = connect_db()
+                try:
+                    save_ai_config(conn, CONFIG_DIR, body)
+                    conn.commit()
+                    pub_ai = get_public_ai_status(conn, CONFIG_DIR)
+                finally:
+                    conn.close()
+            self._send_json({"ok": True, "ai": pub_ai})
+            return
+
+        if path == "/api/ai/test":
+            if ADMIN_TOKEN and not self._check_admin_auth():
+                self._send_json(
+                    {
+                        "ok": False,
+                        "authRequired": True,
+                        "error": msg_i18n(lang, "Admin token required", "需要验证管理员口令 (ADMIN_TOKEN)"),
+                    },
+                    401,
+                )
+                return
+            body = self._read_json_body()
+            conn = connect_db()
+            try:
+                cfg = get_ai_config(conn, CONFIG_DIR)
+            finally:
+                conn.close()
+            for k in ("provider", "protocol", "baseUrl", "model", "fastModel", "magpieAutoTakeover"):
+                if k in body and body[k] is not None:
+                    cfg[k] = body[k]
+            if body.get("apiKey") and "•••" not in str(body["apiKey"]):
+                cfg["apiKey"] = str(body["apiKey"]).strip()
+            t0 = time.time()
+            try:
+                reply_txt, model_used, tin, tout = call_llm_chat(
+                    cfg,
+                    "",
+                    "Reply with OK",
+                    prefer_fast=True,
+                    max_tokens=16,
+                    temperature=0.0,
+                    ssl_ctx=_get_ssl_ctx(True),
+                    ssrf_checker=check_url_ssrf_safe,
+                    lang=lang,
+                )
+                latency_ms = int((time.time() - t0) * 1000)
+                self._send_json(
+                    {
+                        "ok": True,
+                        "model": model_used,
+                        "latencyMs": latency_ms,
+                        "reply": reply_txt[:60],
+                        "tokensIn": tin,
+                        "tokensOut": tout,
+                    }
+                )
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)[:220]}, 400)
+            return
+
+        if path == "/api/ai/summarize":
+            body = self._read_json_body()
+            eid = str(body.get("entryId") or "").strip()
+            force = bool(body.get("force"))
+            if not eid:
+                self._send_json({"ok": False, "error": "missing_entry_id"}, 400)
+                return
+            conn = connect_db()
+            try:
+                row = conn.execute("SELECT * FROM entries WHERE id = ?", (eid,)).fetchone()
+                if not row:
+                    self._send_json({"ok": False, "error": "not_found"}, 404)
+                    return
+                entry_dict = dict(row)
+            finally:
+                conn.close()
+            try:
+                with _db_write_lock:
+                    conn = connect_db()
+                    try:
+                        res = ai_summarize_entry(
+                            conn,
+                            CONFIG_DIR,
+                            entry_dict,
+                            force=force,
+                            ssl_ctx=_get_ssl_ctx(True),
+                            ssrf_checker=check_url_ssrf_safe,
+                            lang=lang,
+                        )
+                        res["usage"] = get_ai_usage_stats(conn)
+                    finally:
+                        conn.close()
+                self._send_json(res)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)[:220]}, 400)
+            return
+
+        if path == "/api/ai/translate":
+            body = self._read_json_body()
+            mode = str(body.get("mode") or "paragraphs").strip()
+            items = body.get("items") if isinstance(body.get("items"), list) else []
+            eid = str(body.get("entryId") or "").strip()
+            sel_text = str(body.get("text") or "")
+            sel_act = str(body.get("action") or "translate")
+            force = bool(body.get("force"))
+            try:
+                with _db_write_lock:
+                    conn = connect_db()
+                    try:
+                        res = ai_translate_batch(
+                            conn,
+                            CONFIG_DIR,
+                            mode=mode,
+                            items=items,
+                            entry_id=eid,
+                            selection_text=sel_text,
+                            selection_action=sel_act,
+                            force=force,
+                            ssl_ctx=_get_ssl_ctx(True),
+                            ssrf_checker=check_url_ssrf_safe,
+                            lang=lang,
+                        )
+                        res["usage"] = get_ai_usage_stats(conn)
+                    finally:
+                        conn.close()
+                self._send_json(res)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)[:220]}, 400)
+            return
+
+        if path == "/api/ai/filter":
+            body = self._read_json_body()
+            entries_in = body.get("entries") if isinstance(body.get("entries"), list) else []
+            force = bool(body.get("force"))
+            try:
+                with _db_write_lock:
+                    conn = connect_db()
+                    try:
+                        res = ai_filter_entries(
+                            conn,
+                            CONFIG_DIR,
+                            entries_batch=entries_in,
+                            force=force,
+                            ssl_ctx=_get_ssl_ctx(True),
+                            ssrf_checker=check_url_ssrf_safe,
+                            lang=lang,
+                        )
+                        res["usage"] = get_ai_usage_stats(conn)
+                    finally:
+                        conn.close()
+                self._send_json(res)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)[:220]}, 400)
+            return
+
+        if path == "/api/highlights/save":
+            if ADMIN_TOKEN and not self._check_admin_auth():
+                self._send_json({"ok": False, "authRequired": True, "error": "Admin token required"}, 401)
+                return
+            body = self._read_json_body()
+            try:
+                with _db_write_lock:
+                    conn = connect_db()
+                    try:
+                        saved = save_highlight(conn, body)
+                        conn.commit()
+                        cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM highlights").fetchone()
+                        entry_cnt_row = conn.execute(
+                            "SELECT COUNT(*) AS cnt FROM highlights WHERE entry_id = ?",
+                            (saved["entryId"],),
+                        ).fetchone()
+                    finally:
+                        conn.close()
+                self._send_json(
+                    {
+                        "ok": True,
+                        "highlight": saved,
+                        "notesCount": int(cnt_row["cnt"] or 0) if cnt_row else 0,
+                        "entryNoteCount": int(entry_cnt_row["cnt"] or 0) if entry_cnt_row else 0,
+                    }
+                )
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)[:200]}, 400)
+            return
+
+        if path == "/api/highlights/delete":
+            if ADMIN_TOKEN and not self._check_admin_auth():
+                self._send_json({"ok": False, "authRequired": True, "error": "Admin token required"}, 401)
+                return
+            body = self._read_json_body()
+            ids = body.get("ids") if isinstance(body.get("ids"), list) else []
+            if body.get("id"):
+                ids = [str(body["id"])] + list(ids)
+            with _db_write_lock:
+                conn = connect_db()
+                try:
+                    deleted_n, restorable = delete_highlights(conn, ids)
+                    conn.commit()
+                    cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM highlights").fetchone()
+                finally:
+                    conn.close()
+            self._send_json(
+                {
+                    "ok": True,
+                    "deleted": deleted_n,
+                    "restorable": restorable,
+                    "notesCount": int(cnt_row["cnt"] or 0) if cnt_row else 0,
+                }
+            )
+            return
+
+        if path == "/api/wechat/config":
+            if ADMIN_TOKEN and not self._check_admin_auth():
+                self._send_json(
+                    {
+                        "ok": False,
+                        "authRequired": True,
+                        "error": msg_i18n(lang, "Admin token required", "需要验证管理员口令 (ADMIN_TOKEN)"),
+                    },
+                    401,
+                )
+                return
+            body = self._read_json_body()
+            with _db_write_lock:
+                conn = connect_db()
+                try:
+                    saved_cfg = save_wechat_config(conn, body)
+                    conn.commit()
+                    pub_st = get_public_wechat_status(conn)
+                finally:
+                    conn.close()
+
+            if body.get("verify") and saved_cfg.get("mpToken") and saved_cfg.get("mpCookie"):
+                try:
+                    wechat_mp_search_accounts("微信", str(saved_cfg["mpToken"]), str(saved_cfg["mpCookie"]), lang)
+                    conn = connect_db()
+                    try:
+                        pub_st = get_public_wechat_status(conn)
+                    finally:
+                        conn.close()
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)[:180], "wechat": pub_st}, 400)
+                    return
+
+            self._send_json({"ok": True, "wechat": pub_st})
+            return
+
+        if path == "/api/wechat/search":
+            if ADMIN_TOKEN and not self._check_admin_auth():
+                self._send_json(
+                    {
+                        "ok": False,
+                        "authRequired": True,
+                        "error": msg_i18n(lang, "Admin token required", "需要验证管理员口令 (ADMIN_TOKEN)"),
+                    },
+                    401,
+                )
+                return
+            body = self._read_json_body()
+            raw_q = str(body.get("query") or "").strip()
+            if not raw_q:
+                self._send_json(
+                    {
+                        "ok": False,
+                        "error": msg_i18n(
+                            lang,
+                            "Enter a WeChat account name or mp.weixin.qq.com article URL",
+                            "请输入微信公众号名称或粘贴 mp.weixin.qq.com 文章链接",
+                        ),
+                    },
+                    400,
+                )
+                return
+
+            conn = connect_db()
+            try:
+                wcfg = get_wechat_config(conn)
+                pub_st = get_public_wechat_status(conn)
+                sub_urls = {r["url"] for r in conn.execute("SELECT url FROM feeds WHERE active = 1").fetchall()}
+            finally:
+                conn.close()
+
+            parsed_article: dict | None = None
+            search_kw = raw_q
+            if raw_q.startswith(("http://", "https://")) and "mp.weixin.qq.com" in raw_q:
+                try:
+                    parsed_article = parse_wechat_article_meta(raw_q, lang)
+                    if parsed_article.get("accountName"):
+                        search_kw = parsed_article["accountName"]
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)[:180]}, 400)
+                    return
+
+            results: list[dict] = []
+            mp_err = ""
+            if pub_st["hasMpAuth"]:
+                try:
+                    mp_matches = wechat_mp_search_accounts(
+                        search_kw, str(wcfg["mpToken"]), str(wcfg["mpCookie"]), lang
+                    )
+                    results.extend(mp_matches)
+                except Exception as exc:
+                    mp_err = str(exc)[:180]
+
+            if pub_st["hasBridge"]:
+                try:
+                    b_all = fetch_wechat_bridge_feeds(
+                        str(wcfg["bridgeUrl"]), str(wcfg.get("bridgeAuthCode") or ""), lang
+                    )
+                    kw_low = search_kw.lower()
+                    for bf in b_all:
+                        if kw_low in bf["title"].lower() or kw_low in bf.get("signature", "").lower():
+                            results.append(bf)
+                except Exception:
+                    pass
+
+            for r_item in results:
+                r_item["isSubscribed"] = r_item["url"] in sub_urls
+
+            if not results and not pub_st["hasMpAuth"] and not pub_st["hasBridge"]:
+                hint_name = (parsed_article or {}).get("accountName") or search_kw
+                self._send_json(
+                    {
+                        "ok": True,
+                        "needsConfig": True,
+                        "parsedArticle": parsed_article,
+                        "items": [],
+                        "wechat": pub_st,
+                        "notice": msg_i18n(
+                            lang,
+                            f'Detected WeChat account "{hint_name}". Configure WeChat MP credentials (1-click via Chrome Extension) or a WeWe-RSS bridge in Settings first.',
+                            f"已识别目标公众号「{hint_name}」。请先在「设置 → 微信公众号」中同步公众平台凭证（支持 Chrome 插件一键同步）或配置 WeWe-RSS 桥接地址。",
+                        ),
+                    }
+                )
+                return
+
+            if not results and mp_err:
+                self._send_json({"ok": False, "error": mp_err, "parsedArticle": parsed_article, "wechat": pub_st}, 400)
+                return
+
+            self._send_json(
+                {
+                    "ok": True,
+                    "needsConfig": False,
+                    "parsedArticle": parsed_article,
+                    "items": results,
+                    "wechat": pub_st,
+                }
+            )
+            return
+
         if path == "/api/system/open-url":
             if EDITION != "desktop":
                 self._send_json({"ok": False, "error": "desktop_only"}, 403)
@@ -2529,6 +4602,8 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
             if parsed_u.scheme not in ("http", "https") or not parsed_u.netloc:
                 self._send_json({"ok": False, "error": "invalid_url"}, 400)
                 return
+            import webbrowser
+
             webbrowser.open(target_url)
             self._send_json({"ok": True})
             return
@@ -2629,16 +4704,34 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
         if path == "/api/manage/discover":
             body = self._read_json_body()
             url = str(body.get("url") or "").strip()
+            if "mp.weixin.qq.com/s" in url:
+                try:
+                    art_meta = parse_wechat_article_meta(url, lang)
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "isWechatArticle": True,
+                            "accountName": art_meta.get("accountName") or "",
+                            "title": art_meta.get("accountName") or art_meta.get("articleTitle") or "微信公众号",
+                            "articleTitle": art_meta.get("articleTitle") or "",
+                            "siteUrl": "https://mp.weixin.qq.com",
+                            "itemCount": 1,
+                        }
+                    )
+                    return
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)[:180]}, 400)
+                    return
             try:
-                check_url_ssrf_safe(url, lang)
-                raw, _, _ = download_feed_raw(url)
-                feed_title, site_url, items = parse_feed_xml(raw, url)
+                resolved_url, feed_title, site_url, items, _, _, candidates = resolve_feed_or_webpage(url, lang)
                 self._send_json(
                     {
                         "ok": True,
-                        "title": feed_title or domain_of(site_url or url) or url,
+                        "url": resolved_url,
+                        "title": feed_title or domain_of(site_url or resolved_url) or resolved_url,
                         "siteUrl": site_url,
                         "itemCount": len(items),
+                        "candidates": candidates,
                     }
                 )
             except Exception as exc:
@@ -2771,7 +4864,8 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
 
         if path == "/api/manage/feeds/add":
             body = self._read_json_body()
-            url = str(body.get("url") or "").strip()
+            raw_input_url = str(body.get("url") or "").strip()
+            _, _, url = normalize_wechat_mp_feed_url(raw_input_url)
             title = str(body.get("title") or "").strip()
             cat_slug = str(body.get("categorySlug") or "").strip()
 
@@ -2823,8 +4917,22 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
 
                 fetched_res = None
                 try:
-                    raw, etag, last_mod = download_feed_raw(url)
-                    detected_title, site_url, items = parse_feed_xml(raw, url)
+                    resolved_url, detected_title, site_url, items, etag, last_mod, _ = resolve_feed_or_webpage(
+                        url, lang
+                    )
+                    if resolved_url != url:
+                        if any(f["url"] == resolved_url for f in existing_feeds):
+                            self._send_json(
+                                {
+                                    "ok": False,
+                                    "error": msg_i18n(
+                                        lang, "This feed URL is already subscribed", "该站点对应的 RSS 地址已在订阅列表中"
+                                    ),
+                                },
+                                400,
+                            )
+                            return
+                        url = resolved_url
                     if not title:
                         title = detected_title or domain_of(site_url or url) or url
                     fetched_res = {
@@ -2844,7 +4952,7 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
                                 "error": msg_i18n(
                                     lang,
                                     f"Could not fetch feed (enter a title manually to add anyway): {str(exc)[:110]}",
-                                    f"无法抓取该 RSS 地址（如确定无误可手动填写名称后添加）：{str(exc)[:110]}",
+                                    f"无法抓取该订阅地址（如确定无误可手动填写名称后添加）：{str(exc)[:110]}",
                                 ),
                             },
                             400,
@@ -3008,6 +5116,579 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             self._send_json({"ok": True, "restarted": restarted, **meta})
+            return
+
+        if path == "/api/manage/feeds/batch-import":
+            body = self._read_json_body()
+            raw_text = str(body.get("text") or "").strip()
+            raw_items = body.get("items")
+            target_cat_slug = str(body.get("categorySlug") or "").strip()
+            new_cat_name = str(body.get("newCategoryName") or "").strip()
+            fetch_titles = bool(body.get("fetchTitles", True))
+
+            default_cat = "Imported" if lang == "en" else "导入订阅"
+            candidates: list[dict] = []
+            failed_items: list[dict] = []
+
+            if raw_text:
+                try:
+                    parsed_cands, invalid_lines = parse_batch_feed_input(raw_text, default_cat)
+                    candidates.extend(parsed_cands)
+                    for inv in invalid_lines:
+                        failed_items.append(
+                            {
+                                "url": inv["raw"],
+                                "error": msg_i18n(
+                                    lang,
+                                    f"Line {inv['line']}: no valid http/https URL",
+                                    f"第 {inv['line']} 行未识别到有效的 http/https 地址",
+                                ),
+                            }
+                        )
+                except Exception as exc:
+                    self._send_json(
+                        {
+                            "ok": False,
+                            "error": msg_i18n(lang, f"Failed to parse input: {exc}", f"批量内容解析失败: {exc}")[:180],
+                        },
+                        400,
+                    )
+                    return
+
+            if isinstance(raw_items, list):
+                for it in raw_items:
+                    if not isinstance(it, dict):
+                        continue
+                    u = str(it.get("url") or "").strip()
+                    if not u:
+                        continue
+                    candidates.append(
+                        {
+                            "url": u,
+                            "title": str(it.get("title") or "").strip(),
+                            "category": str(it.get("category") or "").strip() or default_cat,
+                            "categorySlug": str(it.get("categorySlug") or "").strip(),
+                        }
+                    )
+
+            if not candidates and not failed_items:
+                self._send_json(
+                    {
+                        "ok": False,
+                        "error": msg_i18n(
+                            lang,
+                            "Please enter at least one RSS/Atom/JSON feed URL or OPML content",
+                            "请输入至少一个 RSS/Atom/JSON 订阅地址或粘贴 OPML 内容",
+                        ),
+                    },
+                    400,
+                )
+                return
+
+            conn = connect_db()
+            try:
+                lic = get_license_status(conn)
+            finally:
+                conn.close()
+
+            existing_urls_snapshot = {f["url"] for f in parse_config_feeds(CONFIG_DIR)}
+            if lic["feedLimit"] is not None and len(existing_urls_snapshot) >= lic["feedLimit"]:
+                self._send_json(
+                    {
+                        "ok": False,
+                        "upgradeRequired": True,
+                        "error": msg_i18n(
+                            lang,
+                            f"Desktop Free tier limit ({FREE_FEED_LIMIT} feeds) reached. Unlock BriefBox Pro for unlimited batch imports.",
+                            f"已达桌面免费版 {FREE_FEED_LIMIT} 个订阅上限，激活 BriefBox Pro 即可无限批量导入订阅源。",
+                        ),
+                    },
+                    402,
+                )
+                return
+
+            # Pre-filter duplicates, SSRF, and quota before optional concurrent title discovery
+            seen_batch_urls: set[str] = set()
+            eligible: list[dict] = []
+            skipped_count = 0
+            quota_hit = False
+            max_slots = (
+                999999
+                if lic["feedLimit"] is None
+                else max(0, lic["feedLimit"] - len(existing_urls_snapshot))
+            )
+
+            for item in candidates:
+                u = item["url"].strip()
+                if not u:
+                    continue
+                if u in existing_urls_snapshot or u in seen_batch_urls:
+                    skipped_count += 1
+                    continue
+                if len(eligible) >= max_slots:
+                    quota_hit = True
+                    skipped_count += 1
+                    continue
+                try:
+                    check_url_ssrf_safe(u, lang)
+                except ValueError as ve:
+                    failed_items.append({"url": u, "error": str(ve)})
+                    continue
+                seen_batch_urls.add(u)
+                eligible.append(dict(item, url=u))
+
+            prefetched_results: dict[str, dict] = {}
+            if fetch_titles and eligible:
+                to_probe = [it for it in eligible if not it.get("title")][:24]
+
+                def _probe_one(cand: dict) -> tuple[str, str, dict | None]:
+                    u = cand["url"]
+                    try:
+                        raw_bytes, etag, last_mod = download_feed_raw(u, timeout_override=6)
+                        det_title, s_url, items = parse_feed_xml(raw_bytes, u)
+                        clean_t = det_title or domain_of(s_url or u) or u
+                        return (
+                            u,
+                            clean_t,
+                            {
+                                "feed_id": short_hash(u),
+                                "status": "ok",
+                                "site_url": s_url,
+                                "etag": etag,
+                                "last_modified": last_mod,
+                                "items": items,
+                                "initial_synced": 0,
+                            },
+                        )
+                    except Exception:
+                        return u, (domain_of(u) or u), None
+
+                if to_probe:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(to_probe))) as pool:
+                        for u, resolved_title, fetch_res in pool.map(_probe_one, to_probe):
+                            for it in eligible:
+                                if it["url"] == u and not it.get("title"):
+                                    it["title"] = resolved_title
+                            if fetch_res:
+                                prefetched_results[u] = fetch_res
+
+            added_count = 0
+            target_Result_slug = ""
+            with _config_write_lock:
+                categories = list_category_pages(CONFIG_DIR)
+                cat_by_slug = {c["slug"]: c for c in categories}
+                cat_by_name = {c["name"].lower(): c for c in categories}
+                existing_slugs = {c["slug"] for c in categories}
+                live_existing_urls = {f["url"] for f in parse_config_feeds(CONFIG_DIR)}
+                new_cat_created = False
+
+                fixed_cat: dict | None = None
+                if new_cat_name:
+                    fixed_cat = cat_by_name.get(new_cat_name.lower())
+                    if not fixed_cat:
+                        cslug = make_unique_slug("", new_cat_name, existing_slugs)
+                        existing_slugs.add(cslug)
+                        cfname = f"{cslug}.yml"
+                        fixed_cat = {"slug": cslug, "name": new_cat_name, "file": cfname, "order": len(categories)}
+                        categories.append(fixed_cat)
+                        cat_by_slug[cslug] = fixed_cat
+                        cat_by_name[new_cat_name.lower()] = fixed_cat
+                        new_cat_created = True
+                elif target_cat_slug and target_cat_slug != "__auto__":
+                    fixed_cat = cat_by_slug.get(target_cat_slug)
+                    if not fixed_cat and categories:
+                        fixed_cat = categories[0]
+
+                grouped_adds: dict[str, tuple[dict, list[dict]]] = {}
+                for it in eligible:
+                    u = it["url"]
+                    if u in live_existing_urls:
+                        skipped_count += 1
+                        continue
+                    if lic["feedLimit"] is not None and len(live_existing_urls) >= lic["feedLimit"]:
+                        quota_hit = True
+                        skipped_count += 1
+                        continue
+
+                    cat_obj = fixed_cat
+                    if not cat_obj:
+                        item_slug = it.get("categorySlug") or ""
+                        if item_slug and item_slug in cat_by_slug:
+                            cat_obj = cat_by_slug[item_slug]
+                        else:
+                            cname = (it.get("category") or "").strip() or default_cat
+                            cat_obj = cat_by_name.get(cname.lower())
+                            if not cat_obj:
+                                cslug = make_unique_slug("", cname, existing_slugs)
+                                existing_slugs.add(cslug)
+                                cfname = f"{cslug}.yml"
+                                cat_obj = {"slug": cslug, "name": cname, "file": cfname, "order": len(categories)}
+                                categories.append(cat_obj)
+                                cat_by_slug[cslug] = cat_obj
+                                cat_by_name[cname.lower()] = cat_obj
+                                new_cat_created = True
+
+                    final_title = (it.get("title") or "").strip() or domain_of(u) or u
+                    bucket = grouped_adds.get(cat_obj["slug"])
+                    if not bucket:
+                        grouped_adds[cat_obj["slug"]] = (cat_obj, [{"url": u, "title": final_title}])
+                    else:
+                        bucket[1].append({"url": u, "title": final_title})
+                    live_existing_urls.add(u)
+                    target_Result_slug = target_Result_slug or cat_obj["slug"]
+                    added_count += 1
+
+                for _, (cat_obj, feed_items) in grouped_adds.items():
+                    cpath = os.path.join(CONFIG_DIR, cat_obj["file"])
+                    add_feeds_to_category_yaml_bulk(cpath, cat_obj["name"], cat_obj["slug"], feed_items)
+
+                if new_cat_created:
+                    write_glance_pages_order(CONFIG_DIR, [c["file"] for c in categories])
+                if added_count > 0 or new_cat_created:
+                    sync_all_glance_aux_files(CONFIG_DIR)
+                    sync_config_to_db(force=True)
+
+            if prefetched_results and added_count > 0:
+                now_ts = int(time.time())
+                with _db_write_lock:
+                    conn = connect_db()
+                    try:
+                        for f_res in prefetched_results.values():
+                            persist_feed_fetch_result(conn, f_res, now_ts)
+                        conn.commit()
+                    finally:
+                        conn.close()
+
+            if added_count > 0 and not _sync_running:
+                threading.Thread(target=sync_all_feeds, kwargs={"force": False}, daemon=True).start()
+
+            restarted = schedule_glance_reload() if added_count > 0 else False
+            conn = connect_db()
+            try:
+                meta = query_counts_and_feeds(conn)
+            finally:
+                conn.close()
+            self._send_json(
+                {
+                    "ok": True,
+                    "added": added_count,
+                    "skipped": skipped_count,
+                    "failedCount": len(failed_items),
+                    "failed": failed_items[:30],
+                    "quotaHit": quota_hit,
+                    "categorySlug": target_Result_slug,
+                    "restarted": restarted,
+                    **meta,
+                }
+            )
+            return
+
+        if path == "/api/manage/feeds/batch-update":
+            body = self._read_json_body()
+            raw_ids = body.get("ids") if isinstance(body.get("ids"), list) else []
+            raw_updates = body.get("updates") if isinstance(body.get("updates"), list) else []
+            move_cat_slug = str(body.get("categorySlug") or "").strip()
+            new_cat_name = str(body.get("newCategoryName") or "").strip()
+            find_text = str(body.get("findText") or "")
+            replace_text = str(body.get("replaceText") or "")
+            replace_target = str(body.get("replaceTarget") or "url").strip().lower()
+            title_prefix = str(body.get("titlePrefix") or "")
+
+            conn = connect_db()
+            try:
+                active_rows = {
+                    r["id"]: dict(r)
+                    for r in conn.execute("SELECT * FROM feeds WHERE active = 1").fetchall()
+                }
+            finally:
+                conn.close()
+
+            explicit_by_id: dict[str, dict] = {}
+            for up in raw_updates:
+                if isinstance(up, dict) and up.get("id"):
+                    explicit_by_id[str(up["id"]).strip()] = up
+
+            target_ids: list[str] = []
+            seen_ids: set[str] = set()
+            for fid in [*[str(x).strip() for x in raw_ids], *explicit_by_id.keys()]:
+                if fid and fid in active_rows and fid not in seen_ids:
+                    seen_ids.add(fid)
+                    target_ids.append(fid)
+
+            if not target_ids:
+                self._send_json(
+                    {"ok": False, "error": msg_i18n(lang, "No feeds selected", "请先选择要批量修改的订阅源")},
+                    400,
+                )
+                return
+
+            with _config_write_lock:
+                categories = list_category_pages(CONFIG_DIR)
+                cat_by_slug = {c["slug"]: c for c in categories}
+                cat_by_name = {c["name"].lower(): c for c in categories}
+                existing_slugs = {c["slug"] for c in categories}
+                new_cat_created = False
+
+                resolved_move_cat: dict | None = None
+                if new_cat_name:
+                    resolved_move_cat = cat_by_name.get(new_cat_name.lower())
+                    if not resolved_move_cat:
+                        cslug = make_unique_slug("", new_cat_name, existing_slugs)
+                        existing_slugs.add(cslug)
+                        cfname = f"{cslug}.yml"
+                        resolved_move_cat = {
+                            "slug": cslug,
+                            "name": new_cat_name,
+                            "file": cfname,
+                            "order": len(categories),
+                        }
+                        categories.append(resolved_move_cat)
+                        cat_by_slug[cslug] = resolved_move_cat
+                        cat_by_name[new_cat_name.lower()] = resolved_move_cat
+                        with open(os.path.join(CONFIG_DIR, cfname), "w", encoding="utf-8") as cf:
+                            cf.write(render_empty_category_page(new_cat_name, cslug))
+                        new_cat_created = True
+                elif move_cat_slug:
+                    resolved_move_cat = cat_by_slug.get(move_cat_slug)
+                    if not resolved_move_cat:
+                        self._send_json(
+                            {"ok": False, "error": msg_i18n(lang, "Target category not found", "目标分类不存在")},
+                            400,
+                        )
+                        return
+
+                occupied_urls = {
+                    r["url"] for fid, r in active_rows.items() if fid not in seen_ids
+                }
+                planned_changes: list[dict] = []
+
+                for fid in target_ids:
+                    old_r = active_rows[fid]
+                    old_url = old_r["url"]
+                    old_title = old_r["title"]
+                    old_cat_slug = old_r["category_slug"]
+
+                    exp = explicit_by_id.get(fid)
+                    next_url = str(exp.get("url") if (exp and "url" in exp) else old_url).strip()
+                    next_title = str(exp.get("title") if (exp and "title" in exp) else old_title).strip()
+                    next_cat_slug = str(
+                        exp.get("categorySlug") if (exp and "categorySlug" in exp) else old_cat_slug
+                    ).strip()
+
+                    if resolved_move_cat:
+                        next_cat_slug = resolved_move_cat["slug"]
+
+                    if find_text:
+                        if replace_target in ("url", "both"):
+                            next_url = next_url.replace(find_text, replace_text).strip()
+                        if replace_target in ("title", "both"):
+                            next_title = next_title.replace(find_text, replace_text).strip()
+
+                    if title_prefix and not next_title.startswith(title_prefix):
+                        next_title = f"{title_prefix}{next_title}".strip()
+
+                    if not next_title or not next_url:
+                        self._send_json(
+                            {
+                                "ok": False,
+                                "error": msg_i18n(lang, "Feed title and URL cannot be empty", "订阅源名称和地址不能为空"),
+                            },
+                            400,
+                        )
+                        return
+
+                    if next_cat_slug not in cat_by_slug:
+                        next_cat_slug = categories[0]["slug"] if categories else old_cat_slug
+
+                    if next_url != old_url:
+                        try:
+                            check_url_ssrf_safe(next_url, lang)
+                        except ValueError as ve:
+                            self._send_json({"ok": False, "error": f"{next_title}: {ve}"}, 400)
+                            return
+
+                    if next_url in occupied_urls:
+                        self._send_json(
+                            {
+                                "ok": False,
+                                "error": msg_i18n(
+                                    lang,
+                                    f"Duplicate URL after batch edit: {next_url}",
+                                    f"批量修改后存在重复订阅地址：{next_url}",
+                                ),
+                            },
+                            400,
+                        )
+                        return
+                    occupied_urls.add(next_url)
+
+                    if next_url != old_url or next_title != old_title or next_cat_slug != old_cat_slug:
+                        planned_changes.append(
+                            {
+                                "old_id": fid,
+                                "old_url": old_url,
+                                "old_cat_slug": old_cat_slug,
+                                "new_id": short_hash(next_url),
+                                "new_url": next_url,
+                                "new_title": next_title,
+                                "new_cat": cat_by_slug[next_cat_slug],
+                            }
+                        )
+
+                home_path = os.path.join(CONFIG_DIR, "home.yml")
+                moved_old_urls: set[str] = {
+                    ch["old_url"]
+                    for ch in planned_changes
+                    if ch["new_cat"]["slug"] != ch["old_cat_slug"]
+                }
+                if moved_old_urls:
+                    for c in categories:
+                        c_path = os.path.join(CONFIG_DIR, c["file"])
+                        remove_feeds_from_yaml_bulk(c_path, moved_old_urls, is_category_page=True)
+
+                moved_adds_by_slug: dict[str, tuple[dict, list[dict]]] = {}
+                for ch in planned_changes:
+                    if ch["new_cat"]["slug"] != ch["old_cat_slug"]:
+                        dest_cat = ch["new_cat"]
+                        b = moved_adds_by_slug.get(dest_cat["slug"])
+                        item_dict = {"url": ch["new_url"], "title": ch["new_title"]}
+                        if not b:
+                            moved_adds_by_slug[dest_cat["slug"]] = (dest_cat, [item_dict])
+                        else:
+                            b[1].append(item_dict)
+                    else:
+                        for c in categories:
+                            c_path = os.path.join(CONFIG_DIR, c["file"])
+                            update_or_remove_feed_in_yaml(
+                                c_path,
+                                ch["old_url"],
+                                new_url=ch["new_url"],
+                                new_title=ch["new_title"],
+                                is_category_page=True,
+                            )
+                    update_or_remove_feed_in_yaml(
+                        home_path,
+                        ch["old_url"],
+                        new_url=ch["new_url"],
+                        new_title=ch["new_title"],
+                        is_category_page=False,
+                    )
+
+                for _, (dest_cat, items_to_add) in moved_adds_by_slug.items():
+                    dest_path = os.path.join(CONFIG_DIR, dest_cat["file"])
+                    add_feeds_to_category_yaml_bulk(dest_path, dest_cat["name"], dest_cat["slug"], items_to_add)
+
+                if new_cat_created:
+                    write_glance_pages_order(CONFIG_DIR, [c["file"] for c in categories])
+
+                if planned_changes:
+                    with _db_write_lock:
+                        conn = connect_db()
+                        try:
+                            for ch in planned_changes:
+                                if ch["new_id"] != ch["old_id"]:
+                                    conn.execute("DELETE FROM feeds WHERE id = ?", (ch["new_id"],))
+                                    conn.execute(
+                                        "UPDATE feeds SET id = ?, url = ?, title = ?, category = ?, category_slug = ? WHERE id = ?",
+                                        (
+                                            ch["new_id"],
+                                            ch["new_url"],
+                                            ch["new_title"],
+                                            ch["new_cat"]["name"],
+                                            ch["new_cat"]["slug"],
+                                            ch["old_id"],
+                                        ),
+                                    )
+                                    conn.execute(
+                                        "UPDATE entries SET feed_id = ? WHERE feed_id = ?",
+                                        (ch["new_id"], ch["old_id"]),
+                                    )
+                                else:
+                                    conn.execute(
+                                        "UPDATE feeds SET title = ?, category = ?, category_slug = ? WHERE id = ?",
+                                        (
+                                            ch["new_title"],
+                                            ch["new_cat"]["name"],
+                                            ch["new_cat"]["slug"],
+                                            ch["old_id"],
+                                        ),
+                                    )
+                            conn.commit()
+                        finally:
+                            conn.close()
+
+                if planned_changes or new_cat_created:
+                    sync_all_glance_aux_files(CONFIG_DIR)
+                    sync_config_to_db(force=True)
+
+            restarted = schedule_glance_reload() if (planned_changes or new_cat_created) else False
+            conn = connect_db()
+            try:
+                meta = query_counts_and_feeds(conn)
+            finally:
+                conn.close()
+            self._send_json(
+                {
+                    "ok": True,
+                    "updated": len(planned_changes),
+                    "unchanged": len(target_ids) - len(planned_changes),
+                    "restarted": restarted,
+                    **meta,
+                }
+            )
+            return
+
+        if path == "/api/manage/feeds/batch-delete":
+            body = self._read_json_body()
+            raw_ids = body.get("ids") if isinstance(body.get("ids"), list) else []
+            clean_ids = list({str(x).strip() for x in raw_ids if str(x).strip()})
+            if not clean_ids:
+                self._send_json(
+                    {"ok": False, "error": msg_i18n(lang, "No feeds selected", "请先选择要删除的订阅源")},
+                    400,
+                )
+                return
+
+            conn = connect_db()
+            try:
+                ph = ",".join("?" for _ in clean_ids)
+                rows = conn.execute(f"SELECT id, url FROM feeds WHERE id IN ({ph})", clean_ids).fetchall()
+            finally:
+                conn.close()
+
+            if not rows:
+                self._send_json({"ok": False, "error": msg_i18n(lang, "Feeds not found", "未找到选中的订阅源")}, 404)
+                return
+
+            found_ids = [r["id"] for r in rows]
+            target_urls = {r["url"] for r in rows}
+
+            with _config_write_lock:
+                for c in list_category_pages(CONFIG_DIR):
+                    c_path = os.path.join(CONFIG_DIR, c["file"])
+                    remove_feeds_from_yaml_bulk(c_path, target_urls, is_category_page=True)
+                home_path = os.path.join(CONFIG_DIR, "home.yml")
+                remove_feeds_from_yaml_bulk(home_path, target_urls, is_category_page=False)
+
+                sync_all_glance_aux_files(CONFIG_DIR)
+                with _db_write_lock:
+                    conn = connect_db()
+                    try:
+                        ph_del = ",".join("?" for _ in found_ids)
+                        conn.execute(f"DELETE FROM entries WHERE feed_id IN ({ph_del})", found_ids)
+                        conn.execute(f"DELETE FROM feeds WHERE id IN ({ph_del})", found_ids)
+                        conn.commit()
+                    finally:
+                        conn.close()
+                sync_config_to_db(force=True)
+
+            restarted = schedule_glance_reload()
+            conn = connect_db()
+            try:
+                meta = query_counts_and_feeds(conn)
+            finally:
+                conn.close()
+            self._send_json({"ok": True, "deleted": len(found_ids), "restarted": restarted, **meta})
             return
 
         if path == "/api/manage/categories/add":
@@ -3282,7 +5963,22 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
             print("[http] " + (fmt % args), flush=True)
 
 
+class FastThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host or "localhost")
+        self.server_port = int(port)
+
+
 def background_scheduler() -> None:
+    if EDITION == "desktop":
+        # Yield briefly on desktop cold start so initial UI bootstrap & entry list queries
+        # complete without GIL or SQLite write-lock contention from 6 sync threads.
+        time.sleep(0.5)
     try:
         sync_all_feeds(force=False)
     except Exception as exc:
@@ -3296,24 +5992,68 @@ def background_scheduler() -> None:
             print(f"[scheduler] periodic sync error: {exc}", flush=True)
 
 
+def _start_desktop_parent_watchdog() -> None:
+    if EDITION != "desktop":
+        return
+    parent_pid_raw = os.environ.get("BRIEFBOX_PARENT_PID", "").strip()
+    if not parent_pid_raw:
+        return
+
+    def _pipe_eof_watcher() -> None:
+        try:
+            stdin_buf = getattr(sys.stdin, "buffer", sys.stdin)
+            if stdin_buf is not None and not sys.stdin.isatty():
+                stdin_buf.read(1)
+                os._exit(0)
+        except Exception:
+            os._exit(0)
+
+    threading.Thread(target=_pipe_eof_watcher, daemon=True).start()
+
+    try:
+        parent_pid = int(parent_pid_raw)
+    except ValueError:
+        return
+
+    if os.name != "nt":
+        def _ppid_watcher() -> None:
+            while True:
+                time.sleep(2.5)
+                if os.getppid() == 1:
+                    os._exit(0)
+                try:
+                    os.kill(parent_pid, 0)
+                except ProcessLookupError:
+                    os._exit(0)
+                except PermissionError:
+                    pass
+
+        threading.Thread(target=_ppid_watcher, daemon=True).start()
+
+
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] in ("init", "uninstall"):
         from installer import run_cli
         sys.exit(run_cli(sys.argv[1:]))
 
-    try:
-        signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
-    except Exception:
-        pass
+    for _sig_name in ("SIGTERM", "SIGINT"):
+        _sig = getattr(signal, _sig_name, None)
+        if _sig is not None:
+            try:
+                signal.signal(_sig, lambda *_: os._exit(0))
+            except Exception:
+                pass
+    _start_desktop_parent_watchdog()
     init_db()
+    bind_host = "127.0.0.1" if EDITION == "desktop" else "0.0.0.0"
+    server = FastThreadingHTTPServer((bind_host, PORT), BriefBoxHTTPHandler)
     with _config_write_lock:
         sync_all_glance_aux_files(CONFIG_DIR)
-        n = sync_config_to_db(force=True)
+        n = sync_config_to_db(force=(EDITION != "desktop"))
     print(f"[briefbox] edition={EDITION} initialized {n} feeds from {CONFIG_DIR}", flush=True)
     threading.Thread(target=background_scheduler, daemon=True).start()
-    bind_host = "127.0.0.1" if EDITION == "desktop" else "0.0.0.0"
     print(f"[briefbox] listening on {bind_host}:{PORT}", flush=True)
-    ThreadingHTTPServer((bind_host, PORT), BriefBoxHTTPHandler).serve_forever()
+    server.serve_forever()
 
 
 if __name__ == "__main__":

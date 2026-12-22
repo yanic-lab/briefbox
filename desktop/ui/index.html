@@ -1,123 +1,281 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-scheme="dark" data-bb-theme="midnight-teal">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>BriefBox — Starting Local Engine...</title>
+  <title>BriefBox — Personal Intelligence Center</title>
   <style>
-    :root {
+    :root, :root[data-bb-theme="midnight-teal"] {
       color-scheme: dark;
+      --bgh: 222; --bgs: 20%; --bgl: 12%; --cm: 1.2; --tsm: 0.9;
+      --color-primary: #5ed3c6;
+      --color-primary-contrast: #0f161e;
+      --color-positive: hsl(150, 48%, 62%);
+      --color-negative: hsl(350, 78%, 70%);
+    }
+    :root[data-bb-theme="deep-slate"] {
+      color-scheme: dark;
+      --bgh: 216; --bgs: 18%; --bgl: 14%; --cm: 1.15; --tsm: 0.95;
+      --color-primary: #7ab8f5;
+      --color-primary-contrast: #101823;
+      --color-positive: hsl(145, 45%, 60%);
+      --color-negative: hsl(355, 70%, 68%);
+    }
+    :root[data-bb-theme="github-dark"] {
+      color-scheme: dark;
+      --bgh: 215; --bgs: 24%; --bgl: 8%; --cm: 1.15; --tsm: 0.45;
+      --color-primary: #58a6ff;
+      --color-primary-contrast: #0d1117;
+      --color-positive: hsl(132, 55%, 56%);
+      --color-negative: hsl(3, 90%, 64%);
+    }
+    :root[data-bb-theme="obsidian"] {
+      color-scheme: dark;
+      --bgh: 225; --bgs: 12%; --bgl: 5%; --cm: 1.2; --tsm: 0.4;
+      --color-primary: #a78bfa;
+      --color-primary-contrast: #090b10;
+      --color-positive: hsl(148, 52%, 58%);
+      --color-negative: hsl(352, 82%, 68%);
+    }
+    :root[data-bb-theme="warm-espresso"] {
+      color-scheme: dark;
+      --bgh: 28; --bgs: 16%; --bgl: 11%; --cm: 1.15; --tsm: 0.7;
+      --color-primary: #f59e0b;
+      --color-primary-contrast: #1b1612;
+      --color-positive: hsl(142, 46%, 58%);
+      --color-negative: hsl(4, 78%, 66%);
+    }
+    :root {
+      --color-background: hsl(var(--bgh), var(--bgs), var(--bgl));
+      --color-widget-background: hsl(var(--bgh), var(--bgs), calc(var(--bgl) + 1.6%));
+      --color-widget-background-highlight: hsl(var(--bgh), var(--bgs), calc(var(--bgl) + 4.8%));
+      --color-widget-content-border: hsl(var(--bgh), var(--bgs), calc(var(--bgl) + 5.2%));
+      --color-popover-background: hsl(var(--bgh), calc(var(--bgs) + 3%), calc(var(--bgl) + 3.2%));
+      --color-popover-border: hsl(var(--bgh), var(--bgs), calc(var(--bgl) + 12%));
+      --color-separator: hsl(var(--bgh), var(--bgs), calc(var(--bgl) + 4.8%));
+      --ths: var(--bgh), calc(var(--bgs) * var(--tsm));
+      --color-text-highlight: hsl(var(--ths), 93%);
+      --color-text-paragraph: hsl(var(--ths), 82%);
+      --color-text-base: hsl(var(--ths), 68%);
+      --color-text-base-muted: hsl(var(--ths), 58%);
+      --color-text-subdue: hsl(var(--ths), 42%);
+    }
+    :root[data-bb-theme="paper-light"] {
+      color-scheme: light;
+      --color-primary: #0969da;
+      --color-primary-contrast: #ffffff;
+      --color-positive: #1a7f37;
+      --color-negative: #cf222e;
+      --color-background: #f3f5f8;
+      --color-widget-background: #ffffff;
+      --color-widget-background-highlight: #eaeef3;
+      --color-widget-content-border: #d8dee6;
+      --color-popover-background: #ffffff;
+      --color-popover-border: #c8d1dc;
+      --color-separator: #e6ebf1;
+      --color-text-highlight: #111827;
+      --color-text-paragraph: #24292f;
+      --color-text-base: #3b4450;
+      --color-text-base-muted: #57606a;
+      --color-text-subdue: #76808c;
+    }
+    :root[data-bb-theme="warm-sepia"] {
+      color-scheme: light;
+      --color-primary: #b45309;
+      --color-primary-contrast: #ffffff;
+      --color-positive: #15803d;
+      --color-negative: #b91c1c;
+      --color-background: #efe8dc;
+      --color-widget-background: #faf6ee;
+      --color-widget-background-highlight: #e8dfd0;
+      --color-widget-content-border: #d8ccb8;
+      --color-popover-background: #fcf9f2;
+      --color-popover-border: #cbbca4;
+      --color-separator: #e5dccb;
+      --color-text-highlight: #231b12;
+      --color-text-paragraph: #33281d;
+      --color-text-base: #4b3d2e;
+      --color-text-base-muted: #665644;
+      --color-text-subdue: #857460;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body {
-      height: 100%;
-      background: #0f161e;
-      color: #e2ecf5;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    body {
+      background: var(--color-background);
+      color: var(--color-text-base);
+      font-family: var(--bb-ui-font, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", sans-serif);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding: 10px 14px 14px;
+      gap: 10px;
+    }
+    .bb-app-bar {
+      height: 38px;
       display: flex;
       align-items: center;
-      justify-content: center;
-      user-select: none;
+      justify-content: space-between;
+      padding: 0 6px;
+      flex-shrink: 0;
     }
-    .splash {
-      text-align: center;
-      max-width: 360px;
-      padding: 32px 24px;
-    }
-    .logo {
-      width: 56px;
-      height: 56px;
-      margin: 0 auto 18px;
-      border-radius: 14px;
-      background: linear-gradient(145deg, #162533, #0f1822);
-      border: 1.5px solid rgba(56, 217, 192, 0.45);
-      display: grid;
-      grid-template-columns: 1fr 1.2fr 1.4fr;
-      gap: 4px;
-      padding: 11px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-    }
-    .logo span {
-      border-radius: 3px;
-      background: rgba(56, 217, 192, 0.22);
-    }
-    .logo span:first-child {
-      background: #38d9c0;
-    }
-    h1 {
-      font-size: 19px;
-      font-weight: 650;
+    .bb-brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--color-text-highlight);
       letter-spacing: -0.01em;
-      margin-bottom: 6px;
     }
-    p {
-      font-size: 13px;
-      color: #7e96ad;
-      margin-bottom: 18px;
+    .bb-logo-mark {
+      width: 24px;
+      height: 24px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
     }
-    .bar {
-      width: 220px;
-      height: 4px;
-      margin: 0 auto;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.08);
-      overflow: hidden;
+    .bb-logo-mark svg {
+      width: 24px;
+      height: 24px;
+      display: block;
     }
-    .bar-fill {
-      width: 38%;
-      height: 100%;
-      background: #38d9c0;
-      border-radius: 999px;
-      animation: pulse 1.2s ease-in-out infinite alternate;
+    .bb-theme-dots {
+      display: flex;
+      align-items: center;
+      gap: 6px;
     }
-    @keyframes pulse {
-      from { transform: translateX(-25%); width: 35%; }
-      to { transform: translateX(130%); width: 55%; }
+    .bb-swatch {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      border: 2px solid var(--color-widget-content-border);
+      cursor: pointer;
+      transition: transform 0.12s, border-color 0.12s;
     }
-    .err {
-      display: none;
-      margin-top: 14px;
+    .bb-swatch:hover, .bb-swatch.is-active {
+      transform: scale(1.12);
+      border-color: var(--color-primary);
+    }
+    .bb-top-gear {
+      height: 24px;
+      padding: 0 8px;
+      margin-left: 4px;
+      border-radius: 6px;
+      border: 1px solid var(--color-widget-content-border);
+      background: var(--color-widget-background);
+      color: var(--color-text-base);
       font-size: 12px;
-      color: #ff7b72;
-      line-height: 1.45;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .bb-top-gear:hover {
+      border-color: var(--color-primary);
+      color: var(--color-primary);
+    }
+    #briefbox-root {
+      flex: 1;
+      height: auto !important;
+      min-height: 0 !important;
     }
   </style>
+  <link rel="stylesheet" href="./assets/briefbox.css" />
+  <script defer src="./assets/briefbox.js"></script>
 </head>
 <body>
-  <div class="splash">
-    <div class="logo"><span></span><span></span><span></span></div>
-    <h1>BriefBox</h1>
-    <p id="status">Starting local intelligence engine…</p>
-    <div class="bar"><div class="bar-fill"></div></div>
-    <div id="err" class="err"></div>
-  </div>
+  <header class="bb-app-bar">
+    <div class="bb-brand">
+      <span class="bb-logo-mark" aria-hidden="true">
+        <svg viewBox="0 0 64 64" fill="none">
+          <rect x="3.5" y="3.5" width="57" height="57" rx="14" fill="#0F161E" stroke="#2EC4B6" stroke-width="3"/>
+          <rect x="11" y="14" width="10" height="36" rx="2" fill="#182632"/>
+          <rect x="13" y="19" width="6" height="3.5" rx="1" fill="#38D9C0"/>
+          <rect x="13" y="26.5" width="6" height="3" rx="1" fill="#7691A8"/>
+          <rect x="13" y="33.5" width="6" height="3" rx="1" fill="#7691A8"/>
+          <rect x="23" y="14" width="13" height="36" rx="2" fill="#1E2E3C"/>
+          <rect x="25.2" y="19" width="8.6" height="4.5" rx="1" fill="#38D9C0"/>
+          <rect x="25.2" y="27" width="8.6" height="3.5" rx="1" fill="#E8F1F8"/>
+          <rect x="25.2" y="34" width="8.6" height="3.5" rx="1" fill="#E8F1F8"/>
+          <rect x="38" y="14" width="15" height="36" rx="2" fill="#141F29"/>
+          <rect x="40.5" y="19" width="10" height="4" rx="1" fill="#E8F1F8"/>
+          <rect x="40.5" y="26.5" width="10" height="2.6" rx="0.8" fill="#7691A8"/>
+          <rect x="40.5" y="31.5" width="10" height="2.6" rx="0.8" fill="#7691A8"/>
+          <rect x="40.5" y="36.5" width="10" height="2.6" rx="0.8" fill="#7691A8"/>
+        </svg>
+      </span>
+      <span>BriefBox</span>
+    </div>
+    <div class="bb-theme-dots">
+      <button class="bb-swatch" data-bb-set-theme="midnight-teal" title="Midnight Teal / 午夜青" style="background:#5ed3c6;"></button>
+      <button class="bb-swatch" data-bb-set-theme="deep-slate" title="Deep Slate / 深板岩" style="background:#7ab8f5;"></button>
+      <button class="bb-swatch" data-bb-set-theme="github-dark" title="GitHub Dark / 极夜黑" style="background:#58a6ff;"></button>
+      <button class="bb-swatch" data-bb-set-theme="paper-light" title="Paper Light / 浅色纸感" style="background:#f3f5f8;"></button>
+      <button class="bb-swatch" data-bb-set-theme="warm-sepia" title="Warm Sepia / 羊皮护眼" style="background:#efe8dc;"></button>
+      <button class="bb-top-gear" type="button" data-bb-open-settings="1" title="Settings / 设置">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
+    </div>
+  </header>
+  <div id="briefbox-root" data-defer-mount="1" data-edition="desktop" data-api-base="http://127.0.0.1:18092"></div>
   <script>
-    (async function boot() {
-      const statusEl = document.getElementById("status");
-      const errEl = document.getElementById("err");
-      const tauri = window.__TAURI__ && window.__TAURI__.core;
-      if (!tauri || !tauri.invoke) {
-        errEl.style.display = "block";
-        errEl.textContent = "Tauri bridge unavailable.";
-        return;
-      }
+    (function () {
+      const legacyKey = "bb_standalone_theme";
+      let initialTheme = localStorage.getItem(legacyKey) || "midnight-teal";
       try {
-        const targetUrl = await tauri.invoke("get_engine_url");
-        for (let i = 0; i < 90; i++) {
-          const ready = await tauri.invoke("check_engine_ready");
-          if (ready) {
-            statusEl.textContent = "Opening BriefBox desk…";
-            window.location.replace(targetUrl);
-            return;
-          }
-          await new Promise((r) => setTimeout(r, 180));
+        const uiRaw = localStorage.getItem("nnw_ui_settings_v1");
+        if (uiRaw) {
+          const parsed = JSON.parse(uiRaw);
+          if (parsed && parsed.theme && parsed.theme !== "host-default") initialTheme = parsed.theme;
         }
-        errEl.style.display = "block";
-        errEl.textContent = "Local engine timed out while starting on " + targetUrl;
-      } catch (e) {
-        errEl.style.display = "block";
-        errEl.textContent = String(e);
+      } catch (_) {}
+      function syncSwatches(t) {
+        document.documentElement.setAttribute("data-bb-theme", t);
+        localStorage.setItem(legacyKey, t);
+        document.querySelectorAll("[data-bb-set-theme]").forEach((b) => {
+          b.classList.toggle("is-active", b.getAttribute("data-bb-set-theme") === t);
+        });
       }
+      syncSwatches(initialTheme);
+      window.addEventListener("bb:theme-synced", (ev) => {
+        if (ev.detail && ev.detail.theme) syncSwatches(ev.detail.theme);
+      });
+      document.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-bb-set-theme]");
+        if (btn) {
+          const t = btn.getAttribute("data-bb-set-theme");
+          syncSwatches(t);
+          window.dispatchEvent(new CustomEvent("bb:select-preset-theme", { detail: { theme: t } }));
+          return;
+        }
+        if (e.target.closest("[data-bb-open-settings]")) {
+          window.dispatchEvent(new CustomEvent("bb:open-settings"));
+        }
+      });
+
+      async function attachDesktopEngine() {
+        const root = document.getElementById("briefbox-root");
+        if (!root) return;
+        let apiBase = "http://127.0.0.1:18092";
+        const tauri = window.__TAURI__ && window.__TAURI__.core;
+        if (tauri && tauri.invoke) {
+          try {
+            apiBase = await tauri.invoke("get_engine_api_base");
+          } catch (_) {
+            try {
+              const legacyUrl = await tauri.invoke("get_engine_url");
+              if (legacyUrl) apiBase = String(legacyUrl).replace(/\/desktop\/?$/, "");
+            } catch (_) {}
+          }
+        }
+        root.setAttribute("data-api-base", apiBase);
+        root.removeAttribute("data-defer-mount");
+        if (typeof window.__briefboxScanAndMount === "function") {
+          window.__briefboxScanAndMount();
+        }
+      }
+      attachDesktopEngine();
     })();
   </script>
 </body>
