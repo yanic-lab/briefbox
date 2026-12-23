@@ -69,7 +69,11 @@ def main() -> int:
 
     target = args.target.strip() or detect_rust_target()
     is_win = "windows" in target
+    is_macos = "apple-darwin" in target
     ext = ".exe" if is_win else ""
+
+    if is_macos:
+        os.environ.setdefault("MACOSX_DEPLOYMENT_TARGET", "11.0")
 
     dist_dir = os.path.join(ROOT, "build", "pyinstaller-dist")
     work_dir = os.path.join(ROOT, "build", "pyinstaller-work")
@@ -82,6 +86,13 @@ def main() -> int:
     for mod in EXCLUDED_STDLIB_MODULES:
         exclude_args.extend(["--exclude-module", mod])
 
+    arch_args: list[str] = []
+    if is_macos:
+        if "aarch64" in target:
+            arch_args = ["--target-arch", "arm64"]
+        elif "x86_64" in target:
+            arch_args = ["--target-arch", "x86_64"]
+
     cmd = [
         sys.executable,
         "-m",
@@ -92,6 +103,7 @@ def main() -> int:
         "--noconsole",
         "--name",
         "briefbox-engine",
+        *arch_args,
         "--paths",
         APP_DIR,
         "--hidden-import",

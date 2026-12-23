@@ -1,45 +1,39 @@
 # BriefBox
 
 <p align="center">
-  Local-first 3-pane RSS & personal intelligence desk (~20 MB RAM, zero external Python dependencies).<br/>
+  Local-first 3-pane RSS, newsletter &amp; personal intelligence desk (~20 MB RAM, zero external Python dependencies).<br/>
   Available as a native desktop app (macOS, Windows, Linux), standalone Docker container, or embedded Glance tab.
 </p>
 
 <p align="center">
   <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="https://github.com/yanic-lab/briefbox/releases">Releases</a> ·
+  <a href="#4-chrome--edge-browser-extension">Browser Extension</a> ·
   <a href="#feed-packs">Feed Packs</a> ·
   <a href="#briefbox-pro">BriefBox Pro</a> ·
   <a href="./LICENSE">AGPL-3.0</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/yanic-lab/briefbox">
-    <img src="https://img.shields.io/github/stars/yanic-lab/briefbox?style=for-the-badge&label=Star_on_GitHub&color=24292f" alt="Star BriefBox on GitHub" height="28" />
-  </a>
-  &nbsp;
-  <a href="https://ko-fi.com/yanic">
-    <img src="https://img.shields.io/badge/Ko--fi-Tip_the_Author-FF5E5B?style=for-the-badge" alt="Tip on Ko-fi" height="28" />
-  </a>
-  &nbsp;
-  <a href="#sponsors--support">
-    <img src="https://img.shields.io/badge/WeChat-Tip_via_QR-07C160?style=for-the-badge" alt="WeChat Tip QR Code" height="28" />
-  </a>
+  <a href="https://github.com/yanic-lab/briefbox"><img src="https://img.shields.io/github/stars/yanic-lab/briefbox?style=for-the-badge&label=Star_on_GitHub&color=24292f" alt="Star BriefBox on GitHub" height="28" /></a>&nbsp;&nbsp;<a href="https://ko-fi.com/yanic"><img src="https://img.shields.io/badge/Ko--fi-Tip_the_Author-FF5E5B?style=for-the-badge" alt="Tip on Ko-fi" height="28" /></a>&nbsp;&nbsp;<a href="#sponsors--support"><img src="https://img.shields.io/badge/WeChat-Tip_via_QR-07C160?style=for-the-badge" alt="WeChat Tip QR Code" height="28" /></a>
 </p>
 
 <p align="center">
   <img src="./docs/images/briefbox-preview.png" alt="BriefBox 3-Pane Personal Intelligence Center" width="100%" />
 </p>
 
+> Picture opening your personal intelligence desk at 8:30 AM and catching up on RSS feeds and WeChat Official Accounts over a cup of coffee—with your own LLM API plugged in for 1-click translation, summaries, and noise filtering. Not sure what to follow? Start right away with 61 built-in domain sources and live subscription rankings. Geek setup: deploy via Docker with all features unlocked, embed BriefBox inside a Glance tab with two-way sync, and add feeds from any webpage with the Chrome extension.
+
 ---
 
 ## Overview
 
-- **Three-pane layout**: NetNewsWire-style feeds, article stream, and reader view with full-text webpage extraction and keyboard shortcuts (`j`/`k`, `m`, `s`, `e`, `v`, `r`).
-- **20 MB memory footprint**: Built on the Python 3.12 standard library and SQLite WAL. No external database or runtime dependencies.
-- **Three deployment modes**: Native desktop app (Tauri v2), standalone Docker web service, or embedded inside [Glance](https://github.com/glanceapp/glance).
-- **Two-way Glance YAML sync**: Adding, editing, or grouping feeds in the web UI writes directly back to your Glance `.yml` files.
-- **Built-in feed packs & OPML**: Ships with 4 vertical feed packs (61 primary sources), OPML import/export, and an `EN / 中文` UI toggle.
+- **RSS & WeChat Official Accounts in one inbox**: Subscribe to standard RSS / Atom / JSON Feeds alongside WeChat Official Accounts, paired with a `< 30 KB` [`browser-extension`](./browser-extension) for 1-click feed discovery and credential sync.
+- **Bring-your-own LLM reading assistant**: Connect DeepSeek, OpenAI, Gemini, Claude, Qwen, Ollama, or auto-detect a local Magpie gateway for batch headline translation, AI noise filtering, TL;DR summaries, and bilingual paragraphs.
+- **5-color inline highlights & Markdown notes**: Select any sentence to highlight in 5 colors, attach reading notes, or save AI summaries directly to an exportable Markdown notebook.
+- **61 built-in sources & live rankings**: Ships with 4 curated domain feed packs and 6 high-subscriber ranking boards, plus batch feed management and OPML import/export.
+- **Fast 3-pane triage & custom typography**: NetNewsWire-style layout with full-text webpage extraction, keyboard shortcuts (`j`/`k`, `m`, `s`, `e`, `a`, `t`, `b`), 7 dark/light themes, custom accent colors, and reading typography controls.
+- **~20 MB RAM across 3 deployment modes**: Built purely on the Python 3.12 standard library and SQLite WAL—run as a native Tauri v2 desktop app, standalone Docker service, or embedded [Glance](https://github.com/glanceapp/glance) tab with two-way `.yml` sync.
 
 Watch the 23-second morning workflow preview (sound on):
 
@@ -54,9 +48,7 @@ If BriefBox saves you time, clicking **Star** at the top-right of this repositor
 <table>
   <tr>
     <td align="center" valign="middle" width="260">
-      <a href="https://ko-fi.com/yanic">
-        <img src="https://img.shields.io/badge/Ko--fi-ko--fi.com%2Fyanic-FF5E5B?style=for-the-badge" alt="Support on Ko-fi" height="30" />
-      </a><br/><br/>
+      <a href="https://ko-fi.com/yanic"><img src="https://img.shields.io/badge/Ko--fi-ko--fi.com%2Fyanic-FF5E5B?style=for-the-badge" alt="Support on Ko-fi" height="30" /></a><br/><br/>
       <strong><a href="https://ko-fi.com/yanic">Tip on Ko-fi</a></strong><br/>
       <sub>Cards &amp; PayPal · One-time or monthly</sub>
     </td>
@@ -95,14 +87,12 @@ To book a sponsor slot, open a [Sponsor Inquiry Issue](https://github.com/yanic-
 
 ### 1. Desktop App (macOS / Windows / Linux)
 
-Download the installer for your OS from [GitHub Releases](https://github.com/yanic-lab/briefbox/releases):
+Download the installer for your OS from [GitHub Releases](https://github.com/yanic-lab/briefbox/releases)—includes a bundled local engine and SQLite storage, **no Docker or Python required**:
 
-- **macOS**: `BriefBox_x.x.x_aarch64.dmg` (Apple Silicon) or `BriefBox_x.x.x_x64.dmg` (Intel)
-  - *macOS Gatekeeper note*: Because open-source builds are ad-hoc signed rather than Apple-notarized, macOS may report *"BriefBox.app is damaged and can't be opened"*. After dragging `BriefBox.app` into `/Applications`, run once in Terminal: `xattr -cr /Applications/BriefBox.app`
+- **macOS**: `BriefBox_x.x.x_aarch64.dmg` (Apple Silicon) or `BriefBox_x.x.x_x64.dmg` (Intel, macOS 11+)
+  - *macOS Gatekeeper note*: Open-source builds use ad-hoc signing rather than paid Apple notarization. After dragging `BriefBox.app` into `/Applications`, if macOS reports *"BriefBox.app is damaged and can't be opened"*, run once in Terminal: `xattr -cr /Applications/BriefBox.app`
 - **Windows**: `BriefBox_x.x.x_x64-setup.exe` or `.msi`
 - **Linux**: `BriefBox_x.x.x_amd64.AppImage` or `.deb`
-
-All data is stored locally in SQLite. No Docker or configuration files are needed. If BriefBox fits your daily workflow after trying it, consider clicking **Star** at the top-right of this page to bookmark the repo and follow new releases.
 
 ### 2. Integrate into an Existing Glance Directory
 
@@ -112,9 +102,7 @@ Run inside the directory containing your Glance `docker-compose.yml`:
 curl -fsSL https://raw.githubusercontent.com/yanic-lab/briefbox/main/install.sh | sh
 ```
 
-This backs up `glance.yml`, places `briefbox.css` and `briefbox.js` in `./assets`, appends the `briefbox` container service, and imports your existing Glance RSS feeds into the `/reader` tab.
-
-To revert and restore original Glance backups:
+This backs up `glance.yml`, copies frontend assets to `./assets`, appends the `briefbox` service, and imports existing Glance RSS feeds into the `/reader` tab. To revert and restore backups:
 
 ```sh
 docker run --rm -v "$(pwd):/workspace" ghcr.io/yanic-lab/briefbox:latest uninstall --dir /workspace
@@ -132,7 +120,18 @@ docker run -d \
   ghcr.io/yanic-lab/briefbox:latest
 ```
 
-Open `http://localhost:8282` in your browser. Includes three dark themes (`Midnight Teal`, `Deep Slate`, `GitHub Dark`).
+Open `http://localhost:8282` in your browser.
+
+### 4. Chrome / Edge Browser Extension
+
+A zero-build Manifest V3 companion extension lives in [`browser-extension/`](./browser-extension) (works with Chrome, Edge, Arc, and Brave):
+
+1. **Install**: Clone or download this repository, open `chrome://extensions/` (or `edge://extensions/`), turn on **Developer mode**, click **Load unpacked**, and select the `browser-extension` folder.
+2. **Connect**: The extension auto-detects a local Desktop app (`127.0.0.1:18092`) or Docker instance (`localhost:8282`). For a remote self-hosted server, click `⚙` in the popup header to enter your server URL and `ADMIN_TOKEN`.
+3. **How to use**:
+   - **Webpage RSS discovery**: Click the toolbar icon on any blog, news site, GitHub, Reddit, or YouTube page to detect RSS / Atom / JSON feeds (or run deep server sniffing) and subscribe into an existing or new category tab.
+   - **WeChat Official Accounts**: Sign in once to `mp.weixin.qq.com` (a free personal account works) and click the 1-click credential sync button in the popup; after that, opening any `mp.weixin.qq.com/s/...` article lets you subscribe to its Official Account in one click.
+   - **Right-click menu**: Right-click any page or link and select **Subscribe to BriefBox** for background 1-click adding (`✓` badge confirms success).
 
 ---
 
@@ -151,7 +150,7 @@ Because BriefBox idles at ~20 MB RAM, a 1 GB VPS is enough to keep BriefBox and 
 
 ## Feed Packs
 
-BriefBox includes 4 built-in feed packs (61 primary RSS/Atom feeds) that can be installed from the `Packs` button in the left sidebar, or imported manually from [`./packs/`](./packs/) (`.opml` + Glance `.yml` pages):
+BriefBox includes 4 built-in feed packs (61 primary RSS/Atom feeds) installable from `Packs` in the left sidebar, or manually from [`./packs/`](./packs/) (`.opml` + Glance `.yml` pages):
 
 | Pack | Scope | Sample Sources |
 | :--- | :--- | :--- |
@@ -164,17 +163,18 @@ BriefBox includes 4 built-in feed packs (61 primary RSS/Atom feeds) that can be 
 
 ## BriefBox Pro
 
-Self-hosted Docker and Glance deployments are unrestricted. The native desktop app offers a Free tier and an offline lifetime Pro unlock:
+Self-hosted Docker and Glance deployments have all features unlocked with no limits. The native desktop app offers a Free tier and an offline lifetime Pro unlock:
 
 | Feature | Docker / Glance (`community`) | Desktop Free (`desktop`) | Desktop Pro |
 | :--- | :---: | :---: | :---: |
-| 3-Pane Reader, Full-Text Extract & Shortcuts | Unlimited | Included | Included |
-| OPML Import / Export & `EN / 中文` UI | Unlimited | Included | Included |
+| 3-Pane Reader, Full-Text Extract, Highlights & Notes | Unlimited | Included | Included |
+| Bring-Your-Own LLM AI, WeChat Feeds & Live Rankings | Unlimited | Included | Included |
+| OPML Import / Export, 7 Themes & `EN / 中文` UI | Unlimited | Included | Included |
 | Active Feed Subscriptions | Unlimited | Up to 20 feeds | Unlimited |
-| Built-in Vertical Feed Packs | Full 1-click install | 3-feed starter preview | Full 1-click install |
+| Built-in Vertical Feed Packs (61 sources) | Full 1-click install | 3-feed starter preview | Full 1-click install |
 | Offline RSA-2048 Key (No Account / No Telemetry) | - | - | Lifetime license |
 
-**[Purchase a BriefBox Pro Lifetime Key (\$19 one-time)](https://ko-fi.com/s/002c51449c)** — Instant download via Ko-fi Shop. Once you receive your `BBPRO-...` key, click the `FREE / PRO` badge in the desktop sidebar to activate offline.
+**[Purchase a BriefBox Pro Lifetime Key (\$19 one-time)](https://ko-fi.com/s/002c51449c)** — Instant download via Ko-fi Shop. Paste your `BBPRO-...` key into the `FREE / PRO` badge in the desktop toolbar to activate offline.
 
 ---
 

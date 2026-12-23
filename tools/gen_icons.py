@@ -1,13 +1,23 @@
 #!/usr/bin/env python3
-"""Generate crisp RGBA BriefBox desktop icons (.png, .ico, .icns) using pure Python stdlib."""
+"""Generate anti-aliased RGBA BriefBox icons (.png, .ico, .icns) using pure Python stdlib.
+
+Uses exact analytical Signed Distance Fields (SDF) for concentric rounded rectangles
+combined with adaptive 6x6 sub-pixel supersampling and premultiplied-alpha compositing,
+eliminating jagged stair-stepping on both outer and inner border curves.
+"""
 from __future__ import annotations
 
+import math
 import os
 import struct
 import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ICONS_DIR = os.path.join(ROOT, "desktop", "src-tauri", "icons")
+EXT_ICONS_DIR = os.path.join(ROOT, "browser-extension", "icons")
+
+# Shape tuple: (cx, cy, hx, hy, radius, r_f, g_f, b_f, x0, y0, x1, y1)
+Shape = tuple[float, float, float, float, float, float, float, float, float, float, float, float]
 
 
 def _png_chunk(tag: bytes, data: bytes) -> bytes:
@@ -15,94 +25,229 @@ def _png_chunk(tag: bytes, data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
 
 
-def render_briefbox_pixels(size: int) -> list[list[tuple[int, int, int, int]]]:
-    """Render BriefBox rounded-squircle 3-pane emblem as an RGBA pixel matrix."""
+def _make_rrect(x0: float, y0: float, x1: float, y1: float, r: float, rgb: tuple[int, int, int]) -> Shape:
+    w = max(0.0, x1 - x0)
+    h = max(0.0, y1 - y0)
+    rc = max(0.0, min(r, w * 0.5, h * 0.5))
+    cx = (x0 + x1) * 0.5
+    cy = (y0 + y1) * 0.5
+    hx = w * 0.5 - rc
+    hy = h * 0.5 - rc
+    return (cx, cy, hx, hy, rc, rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0, x0, y0, x1, y1)
+
+
+def _rrect_sdf(px: float, py: float, s: Shape) -> float:
+    qx = abs(px - s[0]) - s[2]
+    qy = abs(py - s[1]) - s[3]
+    if qx > 0.0 and qy > 0.0:
+        outside = math.hypot(qx, qy)
+    elif qx > 0.0:
+        outside = qx
+    elif qy > 0.0:
+        outside = qy
+    else:
+        outside = 0.0
+    inside = min(qx if qx > qy else qy, 0.0)
+    return outside + inside - s[4]
+
+
+def _build_scene_layers(size: int, pad_ratio: float = 0.0625) -> list[Shape]:
+    """Construct concentric 3-pane BriefBox emblem layers aligned to pixel boundaries."""
+    pad = float(max(1, round(size * pad_ratio))) if size >= 24 else size * 0.05
+    x0, y0 = pad, pad
+    x1, y1 = size - pad, size - pad
+    box_w = x1 - x0
+
+    if size >= 32:
+        bw = float(max(2, round(box_w * 0.05)))
+    elif size >= 24:
+        bw = 1.5
+    else:
+        bw = 1.15
+
+    r_outer = float(round(box_w * 0.25)) if size >= 32 else box_w * 0.25
+    r_inner = max(0.8, r_outer - bw)
+
+    c_border = (46, 196, 182)   # #2EC4B6
+    c_bg = (15, 22, 30)         # #0F161E
+    c_pane1 = (24, 38, 50)      # #182632
+    c_pane2 = (30, 46, 60)      # #1E2E3C
+    c_pane3 = (20, 31, 41)      # #141F29
+    c_accent = (56, 217, 192)   # #38D9C0
+    c_hi = (232, 241, 248)      # #E8F1F8
+    c_dim = (118, 145, 168)     # #7691A8
+
+    layers: list[Shape] = [
+        _make_rrect(x0, y0, x1, y1, r_outer, c_border),
+        _make_rrect(x0 + bw, y0 + bw, x1 - bw, y1 - bw, r_inner, c_bg),
+    ]
+
+    # Map inner 3-pane coordinates inside the 60x60 emblem frame (from [2..62] of 64x64 logo.svg)
+    def mx(u: float) -> float:
+        return x0 + ((u - 2.0) / 60.0) * box_w
+
+    def ms(u: float) -> float:
+        return (u / 60.0) * box_w
+
+    r_pane = ms(2.2)
+    r_bar = ms(1.0)
+    r_bar_sm = ms(0.85)
+
+    # Pane 1 + 3 bars
+    layers.append(_make_rrect(mx(11.0), mx(14.0), mx(21.0), mx(50.0), r_pane, c_pane1))
+    layers.append(_make_rrect(mx(13.0), mx(19.0), mx(19.0), mx(22.5), r_bar, c_accent))
+    layers.append(_make_rrect(mx(13.0), mx(26.5), mx(19.0), mx(29.5), r_bar, c_dim))
+    layers.append(_make_rrect(mx(13.0), mx(33.5), mx(19.0), mx(36.5), r_bar, c_dim))
+
+    # Pane 2 + 3 bars
+    layers.append(_make_rrect(mx(23.0), mx(14.0), mx(36.0), mx(50.0), r_pane, c_pane2))
+    layers.append(_make_rrect(mx(25.2), mx(19.0), mx(33.8), mx(23.5), r_bar, c_accent))
+    layers.append(_make_rrect(mx(25.2), mx(27.0), mx(33.8), mx(30.5), r_bar, c_hi))
+    layers.append(_make_rrect(mx(25.2), mx(34.0), mx(33.8), mx(37.5), r_bar, c_hi))
+
+    # Pane 3 + 4 bars
+    layers.append(_make_rrect(mx(38.0), mx(14.0), mx(53.0), mx(50.0), r_pane, c_pane3))
+    layers.append(_make_rrect(mx(40.5), mx(19.0), mx(50.5), mx(23.0), r_bar, c_hi))
+    if size >= 20:
+        layers.append(_make_rrect(mx(40.5), mx(26.5), mx(50.5), mx(29.1), r_bar_sm, c_dim))
+        layers.append(_make_rrect(mx(40.5), mx(31.5), mx(50.5), mx(34.1), r_bar_sm, c_dim))
+        layers.append(_make_rrect(mx(40.5), mx(36.5), mx(50.5), mx(39.1), r_bar_sm, c_dim))
+    else:
+        # At 16x16, use two slightly thicker bars in pane 3 so lines remain legible
+        layers.append(_make_rrect(mx(40.5), mx(27.0), mx(50.5), mx(30.2), r_bar_sm, c_dim))
+        layers.append(_make_rrect(mx(40.5), mx(33.5), mx(50.5), mx(36.7), r_bar_sm, c_dim))
+
+    return layers
+
+
+def render_briefbox_pixels(size: int, pad_ratio: float = 0.0625) -> list[list[tuple[int, int, int, int]]]:
+    """Render BriefBox emblem with analytical SDF + adaptive 6x6 supersampling."""
+    layers = _build_scene_layers(size, pad_ratio=pad_ratio)
+    outer = layers[0]
+    inner_bg = layers[1]
+    detail_layers = layers[2:]
+
+    sub_n = 6
+    sub_offsets = [(i + 0.5) / sub_n for i in range(sub_n)]
+    inv_samples = 1.0 / (sub_n * sub_n)
+    # Smooth sub-sample SDF ramp matching sub-pixel spacing (1 / sub_n)
+    ramp_inv = float(sub_n)
+
     grid: list[list[tuple[int, int, int, int]]] = []
-    radius = size * 0.22
-    pad = size * 0.06
-    inner_min = pad
-    inner_max = size - pad
-
-    bg = (15, 22, 30, 255)
-    border = (46, 196, 182, 255)
-    pane1 = (24, 38, 50, 255)
-    pane2 = (30, 46, 60, 255)
-    pane3 = (20, 31, 41, 255)
-    accent = (56, 217, 192, 255)
-    text_hi = (232, 241, 248, 255)
-    text_dim = (118, 145, 168, 255)
-
-    p_top = size * 0.22
-    p_bot = size * 0.80
-    p_left = size * 0.17
-    p_right = size * 0.83
-    w_total = p_right - p_left
-    c1_end = p_left + w_total * 0.24
-    c2_end = p_left + w_total * 0.56
-    gap = max(1.0, size * 0.022)
+    margin = 1.35
 
     for y in range(size):
-        row_pixels: list[tuple[int, int, int, int]] = []
         fy = y + 0.5
+        if fy < outer[9] - margin or fy > outer[11] + margin:
+            grid.append([(0, 0, 0, 0)] * size)
+            continue
+
+        # Pre-filter detail layers overlapping this scanline
+        active_details = [
+            s for s in detail_layers if (s[9] - margin <= fy <= s[11] + margin)
+        ]
+
+        row_pixels: list[tuple[int, int, int, int]] = []
         for x in range(size):
             fx = x + 0.5
-            if fx < inner_min or fx > inner_max or fy < inner_min or fy > inner_max:
+            if fx < outer[8] - margin or fx > outer[10] + margin:
                 row_pixels.append((0, 0, 0, 0))
                 continue
 
-            dx = 0.0
-            if fx < inner_min + radius:
-                dx = (inner_min + radius) - fx
-            elif fx > inner_max - radius:
-                dx = fx - (inner_max - radius)
-            dy = 0.0
-            if fy < inner_min + radius:
-                dy = (inner_min + radius) - fy
-            elif fy > inner_max - radius:
-                dy = fy - (inner_max - radius)
-
-            dist = (dx * dx + dy * dy) ** 0.5
-            if dist > radius:
+            d_out = _rrect_sdf(fx, fy, outer)
+            if d_out >= 1.15:
                 row_pixels.append((0, 0, 0, 0))
                 continue
 
-            px = bg
-            edge_dist = min(
-                fx - inner_min,
-                inner_max - fx,
-                fy - inner_min,
-                inner_max - fy,
-                (radius - dist) if (dx > 0 and dy > 0) else 999.0,
-            )
-            if edge_dist < max(1.2, size * 0.028):
-                px = border
-            elif p_top <= fy <= p_bot and p_left <= fx <= p_right:
-                if fx <= c1_end - gap * 0.5:
-                    px = pane1
-                    rel_y = (fy - p_top) / (p_bot - p_top)
-                    if c1_end - p_left > 4 and (p_left + gap * 1.1 <= fx <= c1_end - gap * 1.4):
-                        if 0.16 <= rel_y <= 0.24:
-                            px = accent
-                        elif 0.36 <= rel_y <= 0.43 or 0.55 <= rel_y <= 0.62:
-                            px = text_dim
-                elif c1_end + gap * 0.5 <= fx <= c2_end - gap * 0.5:
-                    px = pane2
-                    rel_y = (fy - p_top) / (p_bot - p_top)
-                    if c1_end + gap * 1.5 <= fx <= c2_end - gap * 1.5:
-                        if 0.15 <= rel_y <= 0.27:
-                            px = accent
-                        elif 0.38 <= rel_y <= 0.46 or 0.58 <= rel_y <= 0.66:
-                            px = text_hi
-                elif fx >= c2_end + gap * 0.5:
-                    px = pane3
-                    rel_y = (fy - p_top) / (p_bot - p_top)
-                    if c2_end + gap * 1.6 <= fx <= p_right - gap * 1.6:
-                        if 0.15 <= rel_y <= 0.25:
-                            px = text_hi
-                        elif 0.35 <= rel_y <= 0.41 or 0.48 <= rel_y <= 0.54 or 0.61 <= rel_y <= 0.67:
-                            px = text_dim
+            d_in = _rrect_sdf(fx, fy, inner_bg)
 
-            row_pixels.append(px)
+            # Fast path for solid border interior far from outer & inner edges
+            if d_out <= -1.15 and d_in >= 1.15:
+                row_pixels.append((46, 196, 182, 255))
+                continue
+
+            # Gather detail shapes near (fx, fy)
+            near_details = [
+                s for s in active_details if (s[8] - margin <= fx <= s[10] + margin)
+            ]
+
+            # Fast path for solid dark background or solid detail interior
+            if d_in <= -1.15:
+                needs_ss = False
+                top_solid: Shape | None = None
+                for s in near_details:
+                    ds = _rrect_sdf(fx, fy, s)
+                    if abs(ds) < 1.15:
+                        needs_ss = True
+                        break
+                    if ds <= -1.15:
+                        top_solid = s
+                if not needs_ss:
+                    if top_solid is not None:
+                        row_pixels.append(
+                            (
+                                int(round(top_solid[5] * 255.0)),
+                                int(round(top_solid[6] * 255.0)),
+                                int(round(top_solid[7] * 255.0)),
+                                255,
+                            )
+                        )
+                    else:
+                        row_pixels.append((15, 22, 30, 255))
+                    continue
+
+            # Adaptive 6x6 supersampling with premultiplied-alpha compositing
+            acc_r = 0.0
+            acc_g = 0.0
+            acc_b = 0.0
+            acc_a = 0.0
+            eval_layers = [outer, inner_bg, *near_details]
+
+            for oy in sub_offsets:
+                sy = y + oy
+                for ox in sub_offsets:
+                    sx = x + ox
+                    pr = 0.0
+                    pg = 0.0
+                    pb = 0.0
+                    pa = 0.0
+                    for s in eval_layers:
+                        d = _rrect_sdf(sx, sy, s)
+                        cov = 0.5 - d * ramp_inv
+                        if cov <= 0.0:
+                            continue
+                        if cov >= 1.0:
+                            pr = s[5]
+                            pg = s[6]
+                            pb = s[7]
+                            pa = 1.0
+                        else:
+                            inv = 1.0 - cov
+                            pr = s[5] * cov + pr * inv
+                            pg = s[6] * cov + pg * inv
+                            pb = s[7] * cov + pb * inv
+                            pa = cov + pa * inv
+                    acc_r += pr
+                    acc_g += pg
+                    acc_b += pb
+                    acc_a += pa
+
+            pa_avg = acc_a * inv_samples
+            if pa_avg <= 1.0 / 512.0:
+                row_pixels.append((0, 0, 0, 0))
+            else:
+                pr_avg = acc_r * inv_samples
+                pg_avg = acc_g * inv_samples
+                pb_avg = acc_b * inv_samples
+                a_u8 = max(0, min(255, int(round(pa_avg * 255.0))))
+                if a_u8 == 0:
+                    row_pixels.append((0, 0, 0, 0))
+                else:
+                    r_u8 = max(0, min(255, int(round((pr_avg / pa_avg) * 255.0))))
+                    g_u8 = max(0, min(255, int(round((pg_avg / pa_avg) * 255.0))))
+                    b_u8 = max(0, min(255, int(round((pb_avg / pa_avg) * 255.0))))
+                    row_pixels.append((r_u8, g_u8, b_u8, a_u8))
+
         grid.append(row_pixels)
     return grid
 
@@ -182,19 +327,28 @@ def build_icns(chunks_spec: list[tuple[bytes, bytes]]) -> bytes:
 
 def main() -> None:
     os.makedirs(ICONS_DIR, exist_ok=True)
-    g16 = render_briefbox_pixels(16)
-    g32 = render_briefbox_pixels(32)
-    g48 = render_briefbox_pixels(48)
-    g128 = render_briefbox_pixels(128)
-    g256 = render_briefbox_pixels(256)
-    g512 = render_briefbox_pixels(512)
+    os.makedirs(EXT_ICONS_DIR, exist_ok=True)
 
+    # Desktop icons (use ~9.4% safe inset on >=128px for native macOS Big Sur+ Dock proportions)
+    g16 = render_briefbox_pixels(16, pad_ratio=0.05)
+    g32 = render_briefbox_pixels(32, pad_ratio=0.0625)
+    g48 = render_briefbox_pixels(48, pad_ratio=0.0625)
+    g64 = render_briefbox_pixels(64, pad_ratio=0.0625)
+    g128 = render_briefbox_pixels(128, pad_ratio=0.086)
+    g256 = render_briefbox_pixels(256, pad_ratio=0.086)
+    g512 = render_briefbox_pixels(512, pad_ratio=0.086)
+    g1024 = render_briefbox_pixels(1024, pad_ratio=0.086)
+
+    png16 = encode_rgba_png(g16)
     png32 = encode_rgba_png(g32)
+    png48 = encode_rgba_png(g48)
+    png64 = encode_rgba_png(g64)
     png128 = encode_rgba_png(g128)
     png256 = encode_rgba_png(g256)
     png512 = encode_rgba_png(g512)
+    png1024 = encode_rgba_png(g1024)
 
-    files = {
+    desktop_files = {
         "32x32.png": png32,
         "128x128.png": png128,
         "128x128@2x.png": png256,
@@ -209,15 +363,31 @@ def main() -> None:
         ),
         "icon.icns": build_icns(
             [
+                (b"icp4", png16),
                 (b"icp5", png32),
+                (b"ic11", png32),
+                (b"ic12", png64),
                 (b"ic07", png128),
+                (b"ic13", png256),
                 (b"ic08", png256),
+                (b"ic14", png512),
                 (b"ic09", png512),
+                (b"ic10", png1024),
             ]
         ),
     }
-    for name, payload in files.items():
+    for name, payload in desktop_files.items():
         out = os.path.join(ICONS_DIR, name)
+        with open(out, "wb") as f:
+            f.write(payload)
+        print(f"[OK] Generated {out} ({len(payload)} bytes)")
+
+    # Browser extension icons (tight 4.7% padding so toolbar icon fills 16px/48px/128px slot crisply)
+    ext_16 = encode_rgba_png(render_briefbox_pixels(16, pad_ratio=0.03125))
+    ext_48 = encode_rgba_png(render_briefbox_pixels(48, pad_ratio=0.04167))
+    ext_128 = encode_rgba_png(render_briefbox_pixels(128, pad_ratio=0.046875))
+    for name, payload in (("icon16.png", ext_16), ("icon48.png", ext_48), ("icon128.png", ext_128)):
+        out = os.path.join(EXT_ICONS_DIR, name)
         with open(out, "wb") as f:
             f.write(payload)
         print(f"[OK] Generated {out} ({len(payload)} bytes)")

@@ -182,7 +182,9 @@
       clearSearchTip: "Clear search",
       connFailedTitle: "Connection Failed",
       connFailedMsg: (base, err) => `Could not reach ${base} (${err})`,
+      dmgMoveHint: "Running from a read-only DMG or translocated path. Please drag BriefBox.app into /Applications and reopen.",
       retryBtn: "Retry",
+      restartEngineBtn: "Restart Local Engine",
       loadingList: "Loading briefings…",
       emptyListTitle: "No Briefings",
       emptySyncingHint: "Syncing intelligence feeds in the background, please wait…",
@@ -593,7 +595,9 @@
       clearSearchTip: "清空搜索",
       connFailedTitle: "连接 BriefBox 服务失败",
       connFailedMsg: (base, err) => `无法访问 ${base} (${err})`,
+      dmgMoveHint: "检测到当前在 DMG 磁盘镜像或临时隔离目录中运行，请先将 BriefBox.app 拖入「应用程序 (/Applications)」文件夹后再打开。",
       retryBtn: "重试连接",
+      restartEngineBtn: "重启本地服务",
       loadingList: "正在加载情报列表…",
       emptyListTitle: "列表为空",
       emptySyncingHint: "后台正在同步情报源，请稍候…",
@@ -1348,9 +1352,12 @@
 
     const host = window.location.hostname || "127.0.0.1";
     const rawAttrBase = root.getAttribute("data-api-base");
-    const apiBase = (rawAttrBase !== null ? rawAttrBase : `http://${host}:8282`).replace(/\/+$/, "");
+    let apiBase = (rawAttrBase !== null ? rawAttrBase : `http://${host}:8282`).replace(/\/+$/, "");
     const isDesktopHost =
       root.getAttribute("data-edition") === "desktop" || Boolean(window.__TAURI__ && window.__TAURI__.core);
+    const tauriCore = isDesktopHost && window.__TAURI__ && window.__TAURI__.core ? window.__TAURI__.core : null;
+    const hasTauriInvoke = Boolean(tauriCore && typeof tauriCore.invoke === "function");
+    let tauriEngineFetchUnsupported = false;
     const isStandaloneShell = Boolean(document.querySelector(".bb-app-bar"));
 
     const savedLang = readStorage(STORAGE_KEYS.lang, "en");
@@ -1689,6 +1696,41 @@
       }, undoHtml ? 5200 : 2800);
     }
 
+    async function rawApiRequest(path, opts) {
+      const reqOpts = opts || {};
+      if (hasTauriInvoke && !tauriEngineFetchUnsupported) {
+        try {
+          const resp = await tauriCore.invoke("engine_fetch", {
+            path,
+            method: reqOpts.method || "GET",
+            headers: reqOpts.headers || {},
+            body: typeof reqOpts.body === "string" ? reqOpts.body : null,
+          });
+          const status = Number(resp && resp.status) || 502;
+          const bodyText = String((resp && resp.body) || "");
+          const respHeaders = (resp && resp.headers) || {};
+          return {
+            ok: status >= 200 && status < 300,
+            status,
+            text: async () => bodyText,
+            json: async () => JSON.parse(bodyText),
+            blob: async () =>
+              new Blob([bodyText], {
+                type: respHeaders["content-type"] || "application/octet-stream",
+              }),
+          };
+        } catch (ipcErr) {
+          const msg = String((ipcErr && ipcErr.message) || ipcErr || "");
+          if (/engine_fetch.*not found|unknown command/i.test(msg)) {
+            tauriEngineFetchUnsupported = true;
+          } else {
+            throw new Error(msg);
+          }
+        }
+      }
+      return fetch(apiBase + path, reqOpts);
+    }
+
     async function apiFetch(path, options) {
       const opts = Object.assign({}, options || {});
       const headers = Object.assign({}, opts.headers || {});
@@ -1699,7 +1741,7 @@
       }
       opts.headers = headers;
 
-      const res = await fetch(apiBase + path, opts);
+      const res = await rawApiRequest(path, opts);
       let data = {};
       try {
         data = await res.json();
@@ -1953,11 +1995,12 @@
       const dict = t();
 
       if (state.errorMsg) {
+        const retryLabel = isDesktopHost ? dict.restartEngineBtn || dict.retryBtn : dict.retryBtn;
         elListScroll.innerHTML = `
           <div class="nnw-empty">
             <div class="nnw-empty-title">${escapeHtml(dict.connFailedTitle)}</div>
-            <div>${escapeHtml(state.errorMsg)}</div>
-            <button type="button" class="nnw-btn nnw-btn-primary" data-action="retry-bootstrap">${escapeHtml(dict.retryBtn)}</button>
+            <div style="white-space:pre-line;max-width:320px;line-height:1.55;">${escapeHtml(state.errorMsg)}</div>
+            <button type="button" class="nnw-btn nnw-btn-primary" data-action="retry-bootstrap">${escapeHtml(retryLabel)}</button>
           </div>
         `;
         return;
@@ -4082,7 +4125,7 @@
         const headers = { "X-Reader-Lang": state.lang };
         const tok = readAdminToken();
         if (tok) headers["X-Admin-Token"] = tok;
-        const res = await fetch(`${apiBase}/api/manage/opml/export`, { headers });
+        const res = await rawApiRequest("/api/manage/opml/export", { headers });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
@@ -4335,8 +4378,9 @@
       renderSidebar();
     }
 
-    async function loadBootstrap(loadListAfter, retryAttempt) {
+    async function loadBootstrap(loadListAfter, retryAttempt, autoRestarted) {
       const attempt = Number(retryAttempt) || 0;
+      const didRestart = Boolean(autoRestarted);
       try {
         const data = await apiFetch("/api/bootstrap");
         state.engineConnecting = false;
@@ -4359,13 +4403,51 @@
           await loadEntries();
         }
       } catch (err) {
-        if (isDesktopHost && attempt < 45) {
-          const delayMs = attempt < 8 ? 55 : attempt < 20 ? 110 : 220;
-          await new Promise((r) => setTimeout(r, delayMs));
-          return loadBootstrap(loadListAfter, attempt + 1);
+        let diagSuffix = "";
+        if (isDesktopHost) {
+          let engStatus = null;
+          if (hasTauriInvoke) {
+            try {
+              engStatus = await tauriCore.invoke("get_engine_status");
+              if (engStatus && engStatus.apiBase) {
+                apiBase = String(engStatus.apiBase).replace(/\/+$/, "");
+                root.setAttribute("data-api-base", apiBase);
+              }
+            } catch (_) {}
+          }
+
+          if (engStatus) {
+            if ((engStatus.alive || engStatus.ready) && attempt < 140) {
+              const delayMs = attempt < 10 ? 80 : attempt < 30 ? 150 : 250;
+              await new Promise((r) => setTimeout(r, delayMs));
+              return loadBootstrap(loadListAfter, attempt + 1, didRestart);
+            }
+            if (!engStatus.alive && !engStatus.ready && !didRestart && hasTauriInvoke) {
+              try {
+                const restarted = await tauriCore.invoke("restart_engine");
+                if (restarted && restarted.apiBase) {
+                  apiBase = String(restarted.apiBase).replace(/\/+$/, "");
+                  root.setAttribute("data-api-base", apiBase);
+                }
+                await new Promise((r) => setTimeout(r, 180));
+                return loadBootstrap(loadListAfter, attempt + 1, true);
+              } catch (_) {}
+            }
+            if (engStatus.inDmgOrTranslocated) {
+              diagSuffix = "\n" + t().dmgMoveHint;
+            } else if (engStatus.logTail || engStatus.spawnError) {
+              const rawTail = String(engStatus.logTail || engStatus.spawnError || "").trim();
+              const lastLine = rawTail.split(/\r?\n/).filter(Boolean).slice(-1)[0] || "";
+              if (lastLine) diagSuffix = "\n" + lastLine.slice(0, 180);
+            }
+          } else if (attempt < 110) {
+            const delayMs = attempt < 10 ? 80 : attempt < 30 ? 150 : 240;
+            await new Promise((r) => setTimeout(r, delayMs));
+            return loadBootstrap(loadListAfter, attempt + 1, didRestart);
+          }
         }
         state.engineConnecting = false;
-        state.errorMsg = t().connFailedMsg(apiBase || window.location.origin, err.message);
+        state.errorMsg = t().connFailedMsg(apiBase || window.location.origin, err.message) + diagSuffix;
         state.loadingEntries = false;
         renderEntryList();
       }
@@ -6082,7 +6164,20 @@
           return;
         }
         if (act === "retry-bootstrap") {
-          loadBootstrap(true);
+          state.errorMsg = "";
+          state.loadingEntries = true;
+          state.engineConnecting = isDesktopHost;
+          renderEntryList();
+          if (hasTauriInvoke) {
+            try {
+              const restarted = await tauriCore.invoke("restart_engine");
+              if (restarted && restarted.apiBase) {
+                apiBase = String(restarted.apiBase).replace(/\/+$/, "");
+                root.setAttribute("data-api-base", apiBase);
+              }
+            } catch (_) {}
+          }
+          loadBootstrap(true, 0, true);
           return;
         }
         if (act === "mobile-nav") {
@@ -6862,7 +6957,7 @@
         const headers = { "X-Reader-Lang": state.lang };
         const tok = readAdminToken();
         if (tok) headers["X-Admin-Token"] = tok;
-        const res = await fetch(`${apiBase}/api/highlights/export?format=${encodeURIComponent(fmt)}`, { headers });
+        const res = await rawApiRequest(`/api/highlights/export?format=${encodeURIComponent(fmt)}`, { headers });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
