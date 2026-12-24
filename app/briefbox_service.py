@@ -45,7 +45,12 @@ if APP_DIR not in sys.path:
 
 for _stream_name in ("stdout", "stderr"):
     _stream = getattr(sys, _stream_name, None)
-    if _stream is not None and hasattr(_stream, "reconfigure"):
+    if _stream is None:
+        try:
+            setattr(sys, _stream_name, open(os.devnull, "w", encoding="utf-8"))
+        except Exception:
+            pass
+    elif hasattr(_stream, "reconfigure"):
         try:
             _stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:

@@ -251,6 +251,24 @@ fn shutdown_engine(app_handle: &tauri::AppHandle) {
                         .args(["-KILL", "--", &pgid])
                         .status();
                 }
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    for _ in 0..6 {
+                        if let Ok(Some(_)) = child.try_wait() {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(45));
+                    }
+                    let pid_str = child.id().to_string();
+                    let _ = Command::new("taskkill")
+                        .args(["/F", "/T", "/PID", &pid_str])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
                 let _ = child.kill();
                 let _ = child.wait();
             }

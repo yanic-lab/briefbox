@@ -15,34 +15,17 @@ ENTRY_SCRIPT = os.path.join(APP_DIR, "briefbox_service.py")
 DESKTOP_UI_ASSETS_DIR = os.path.join(ROOT, "desktop", "ui", "assets")
 BINARIES_DIR = os.path.join(ROOT, "desktop", "src-tauri", "binaries")
 
+# Only exclude heavy GUI/test packages; keep zipfile, inspect, and archive/runtime
+# stdlib modules intact because PyInstaller runtime hooks (e.g. pyi_rth_inspect)
+# require `zipfile` at startup to inspect `base_library.zip`.
 EXCLUDED_STDLIB_MODULES = [
     "tkinter",
     "_tkinter",
+    "idlelib",
+    "turtledemo",
     "unittest",
-    "pydoc",
+    "test",
     "pydoc_data",
-    "doctest",
-    "pdb",
-    "multiprocessing",
-    "asyncio",
-    "curses",
-    "decimal",
-    "_decimal",
-    "tarfile",
-    "zipfile",
-    "lzma",
-    "_lzma",
-    "bz2",
-    "_bz2",
-    "xmlrpc",
-    "ftplib",
-    "imaplib",
-    "smtplib",
-    "poplib",
-    "difflib",
-    "venv",
-    "ensurepip",
-    "lib2to3",
 ]
 
 
@@ -100,12 +83,15 @@ def main() -> int:
         "--noconfirm",
         "--clean",
         "--onefile",
-        "--noconsole",
         "--name",
         "briefbox-engine",
         *arch_args,
         "--paths",
         APP_DIR,
+        "--hidden-import",
+        "zipfile",
+        "--hidden-import",
+        "inspect",
         "--hidden-import",
         "license_core",
         "--hidden-import",
