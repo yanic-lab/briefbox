@@ -489,6 +489,33 @@ fn perform_loopback_http(
 }
 
 #[tauri::command]
+fn get_host_platform() -> &'static str {
+    std::env::consts::OS
+}
+
+#[tauri::command]
+fn window_control(window: tauri::WebviewWindow, action: String) {
+    match action.as_str() {
+        "minimize" => {
+            let _ = window.minimize();
+        }
+        "toggle_maximize" => {
+            if window.is_maximized().unwrap_or(false) {
+                let _ = window.unmaximize();
+            } else {
+                let _ = window.maximize();
+            }
+        }
+        "close" => {
+            let handle = window.app_handle().clone();
+            shutdown_engine(&handle);
+            handle.exit(0);
+        }
+        _ => {}
+    }
+}
+
+#[tauri::command]
 fn get_engine_api_base(state: tauri::State<'_, EngineState>) -> String {
     format!("http://127.0.0.1:{}", current_port(&state))
 }
@@ -572,6 +599,11 @@ fn main() {
 
     let app = tauri::Builder::default()
         .setup(move |app| {
+            #[cfg(target_os = "windows")]
+            if let Some(main_win) = app.get_webview_window("main") {
+                let _ = main_win.set_decorations(false);
+            }
+
             let base_dir = app
                 .path()
                 .app_data_dir()
@@ -606,6 +638,8 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            get_host_platform,
+            window_control,
             get_engine_api_base,
             get_engine_url,
             check_engine_ready,

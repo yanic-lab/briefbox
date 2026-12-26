@@ -1,6 +1,6 @@
 [package]
 name = "briefbox"
-version = "1.1.1"
+version = "1.1.2"
 description = "BriefBox — Personal Intelligence Center & 3-Pane RSS Reader"
 authors = ["yanic-lab"]
 license = "AGPL-3.0-only"

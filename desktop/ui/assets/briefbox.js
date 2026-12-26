@@ -4,6 +4,12 @@
 (function () {
   "use strict";
 
+  const APP_VERSION = "1.1.2";
+  const GITHUB_RELEASE_API = "https://api.github.com/repos/yanic-lab/briefbox/releases/latest";
+  const GITHUB_RELEASES_URL = "https://github.com/yanic-lab/briefbox/releases";
+  const UPDATE_CHECK_INTERVAL_MS = 12 * 3600 * 1000;
+  const DOCKER_UPGRADE_CMD = "docker compose pull && docker compose up -d";
+
   const STORAGE_KEYS = {
     lang: "nnw_lang",
     sidebarMode: "nnw_sidebar_mode",
@@ -12,6 +18,8 @@
     serif: "nnw_use_serif",
     uiSettings: "nnw_ui_settings_v1",
     deskSnapshot: "nnw_desk_snapshot_v1",
+    updatePrefs: "nnw_update_prefs_v1",
+    updateCache: "nnw_update_cache_v1",
   };
 
   const DEFAULT_UI_SETTINGS = {
@@ -144,7 +152,7 @@
     en: {
       sidebarAria: "Subscription layout mode",
       modeFolders: "Folders",
-      modeFlat: "All",
+      modeFlat: "Flat",
       syncBtn: "Sync",
       syncNowTip: "Sync feeds now (Shortcut: r)",
       lastSyncTip: (t) => `Last synced: ${t} (Shortcut: r)`,
@@ -154,7 +162,11 @@
       smartStarred: "Starred",
       smartNotes: "Notes & Highlights",
       smartAll: "All Briefings",
+      subsSectionTitle: "Feeds",
       subsSection: (n) => `Feeds (${n})`,
+      winMinTip: "Minimize",
+      winMaxTip: "Maximize / Restore",
+      winCloseTip: "Close",
       addFeedMini: "Add Subscription",
       addFeedMiniTip: "Add RSS / Atom / JSON or WeChat Official Account",
       batchMini: "Batch",
@@ -329,7 +341,29 @@
       setNavAppearance: "Theme & Colors",
       setNavTypography: "Fonts & Reading",
       setNavFeeds: "Batch & Data",
-      setNavAbout: "Shortcuts & License",
+      setNavAbout: "Updates & About",
+      setShortcutsTitle: "Keyboard Shortcuts & License",
+      updCardTitle: "Software Version & Updates",
+      updCardDesc: "Lightweight client-side check via GitHub Releases — notifies quietly with a dot on the Settings icon.",
+      updCheckBtn: "Check for Updates",
+      updCheckingBtn: "Checking…",
+      updUpToDate: "Up to date",
+      updNeverChecked: "Not checked yet",
+      updLastChecked: (t) => `Last checked: ${t}`,
+      updNewBadge: (v) => `New version v${v} available`,
+      updGearTipSuffix: (v) => ` · Update v${v} available`,
+      updAutoCheckLabel: "Automatically check for updates in background (every 12 hours)",
+      updProxyLabel: "GitHub Download Acceleration Prefix (optional, HTTPS only)",
+      updProxyPlaceholder: "e.g. https://ghfast.top (leave empty for direct GitHub)",
+      updProxySavedToast: "Update acceleration prefix saved",
+      updProxyInvalidToast: "Acceleration prefix must start with https:// and point to a public domain",
+      updDownloadAssetBtn: (label, mb) => `Download ${label}${mb ? ` (${mb} MB)` : ""}`,
+      updOpenReleaseBtn: "Release Page",
+      updDockerHint: "Pull the latest image to upgrade your Docker / Glance deployment:",
+      updCopyDockerBtn: "Copy Upgrade Command",
+      updDockerCopiedToast: "Docker upgrade command copied",
+      updToastLatest: (v) => `Already on the latest version (v${v})`,
+      updToastFound: (v) => `New version v${v} is available`,
       setThemeCardTitle: "Color Theme Presets",
       setThemeCardDesc: "Choose a dark or light workspace palette, then customize accent or background colors freely.",
       themeFollowHost: "Follow Host",
@@ -567,7 +601,11 @@
       smartStarred: "星标收藏",
       smartNotes: "划线与笔记",
       smartAll: "全部简报",
-      subsSection: (n) => `订阅 (${n})`,
+      subsSectionTitle: "订阅源",
+      subsSection: (n) => `订阅源 (${n})`,
+      winMinTip: "最小化",
+      winMaxTip: "最大化 / 还原",
+      winCloseTip: "关闭",
       addFeedMini: "添加订阅",
       addFeedMiniTip: "新增 RSS / Atom / JSON 或微信公众号订阅",
       batchMini: "批量管理",
@@ -740,7 +778,29 @@
       setNavAppearance: "外观与主题色",
       setNavTypography: "字体与阅读排版",
       setNavFeeds: "批量管理与数据",
-      setNavAbout: "快捷键与授权",
+      setNavAbout: "更新与关于",
+      setShortcutsTitle: "键盘快捷键与授权",
+      updCardTitle: "软件版本与自动更新",
+      updCardDesc: "纯前端直连 GitHub Releases 检查更新，发现新版本仅在左栏设置图标亮起圆点提醒，不打断阅读。",
+      updCheckBtn: "检查更新",
+      updCheckingBtn: "正在检查…",
+      updUpToDate: "当前已是最新版本",
+      updNeverChecked: "尚未检查",
+      updLastChecked: (t) => `上次检查：${t}`,
+      updNewBadge: (v) => `发现新版本 v${v}`,
+      updGearTipSuffix: (v) => ` · 发现新版本 v${v}`,
+      updAutoCheckLabel: "启动时自动在后台检查新版本（每 12 小时静默检查一次）",
+      updProxyLabel: "GitHub 下载加速前缀（可选，解决国内下载安装包慢）",
+      updProxyPlaceholder: "例如 https://ghfast.top（留空则直连 GitHub 官方源）",
+      updProxySavedToast: "已保存更新加速配置",
+      updProxyInvalidToast: "加速前缀必须以 https:// 开头且不能指向本机或内网地址",
+      updDownloadAssetBtn: (label, mb) => `下载 ${label}${mb ? ` (${mb} MB)` : ""}`,
+      updOpenReleaseBtn: "前往 Release 页面",
+      updDockerHint: "网页版 / Docker 部署请在宿主机执行以下命令拉取最新镜像升级：",
+      updCopyDockerBtn: "复制升级命令",
+      updDockerCopiedToast: "已复制 Docker 升级命令",
+      updToastLatest: (v) => `当前已是最新版本 (v${v})`,
+      updToastFound: (v) => `发现新版本 v${v}，可点击下载升级`,
       setThemeCardTitle: "界面色彩主题预设",
       setThemeCardDesc: "支持多款深色与浅色护眼基底主题，并可在此基础上自由定制任意主题色与背景色。",
       themeFollowHost: "跟随宿主页面",
@@ -1287,7 +1347,8 @@
       return {
         scheme: "light",
         "--color-background": `hsl(${h}, ${s}%, ${l}%)`,
-        "--color-widget-background": `hsl(${h}, ${Math.max(0, s - 4)}%, ${clampL(l + 4)}%)`,
+        "--color-widget-background": `hsl(${h}, ${Math.max(0, s - 4)}%, ${clampL(l + 3)}%)`,
+        "--color-reader-surface": `hsl(${h}, ${Math.max(0, s - 6)}%, ${clampL(l + 6)}%)`,
         "--color-widget-background-highlight": `hsl(${h}, ${s}%, ${clampL(l - 4)}%)`,
         "--color-widget-content-border": `hsl(${h}, ${Math.min(40, s + 2)}%, ${clampL(l - 12)}%)`,
         "--color-popover-background": `hsl(${h}, ${Math.max(0, s - 4)}%, ${clampL(l + 5)}%)`,
@@ -1304,6 +1365,7 @@
       scheme: "dark",
       "--color-background": `hsl(${h}, ${s}%, ${l}%)`,
       "--color-widget-background": `hsl(${h}, ${s}%, ${clampL(l + 2)}%)`,
+      "--color-reader-surface": `hsl(${h}, ${s}%, ${clampL(l + 4)}%)`,
       "--color-widget-background-highlight": `hsl(${h}, ${s}%, ${clampL(l + 6)}%)`,
       "--color-widget-content-border": `hsl(${h}, ${s}%, ${clampL(l + 8)}%)`,
       "--color-popover-background": `hsl(${h}, ${Math.min(50, s + 3)}%, ${clampL(l + 4)}%)`,
@@ -1334,6 +1396,7 @@
   const CUSTOM_BG_VARS = [
     "--color-background",
     "--color-widget-background",
+    "--color-reader-surface",
     "--color-widget-background-highlight",
     "--color-widget-content-border",
     "--color-popover-background",
@@ -1345,6 +1408,128 @@
     "--color-text-base-muted",
     "--color-text-subdue",
   ];
+
+  function parseSemverTuple(verStr) {
+    const clean = String(verStr || "").trim().replace(/^[vV]/, "");
+    if (!clean) return [0, 0, 0, 0];
+    const [corePart, prePart] = clean.split("-", 2);
+    const nums = corePart
+      .split("+")[0]
+      .split(".")
+      .slice(0, 3)
+      .map((seg) => {
+        const m = seg.trim().match(/^(\d+)/);
+        return m ? Number(m[1]) : 0;
+      });
+    while (nums.length < 3) nums.push(0);
+    nums.push(prePart ? 0 : 1);
+    return nums;
+  }
+
+  function isNewerSemver(remoteVer, currentVer) {
+    if (!remoteVer) return false;
+    const r = parseSemverTuple(remoteVer);
+    const c = parseSemverTuple(currentVer);
+    for (let i = 0; i < 4; i++) {
+      if (r[i] > c[i]) return true;
+      if (r[i] < c[i]) return false;
+    }
+    return false;
+  }
+
+  function sanitizeUpdateProxyPrefix(rawVal) {
+    const s = String(rawVal || "").trim();
+    if (!s) return { ok: true, value: "" };
+    let u = null;
+    try {
+      u = new URL(s);
+    } catch (_) {
+      return { ok: false, value: "" };
+    }
+    if (u.protocol !== "https:" || u.username || u.password) {
+      return { ok: false, value: "" };
+    }
+    const h = (u.hostname || "").toLowerCase();
+    if (
+      !h ||
+      h === "localhost" ||
+      h.endsWith(".local") ||
+      h.endsWith(".internal") ||
+      /^127\.|^10\.|^192\.168\.|^169\.254\.|^0\.|^172\.(1[6-9]|2\d|3[01])\./.test(h)
+    ) {
+      return { ok: false, value: "" };
+    }
+    const cleanPath = (u.pathname || "").replace(/\/+$/, "");
+    return { ok: true, value: `https://${u.host}${cleanPath}` };
+  }
+
+  function buildProxiedGithubAssetUrl(assetUrl, proxyPrefix) {
+    const raw = String(assetUrl || "").trim();
+    const px = String(proxyPrefix || "").trim().replace(/\/+$/, "");
+    if (!raw || !px) return raw;
+    if (/^https:\/\/(github\.com|objects\.githubusercontent\.com)\//i.test(raw)) {
+      return `${px}/${raw}`;
+    }
+    return raw;
+  }
+
+  function detectMacCpuArchHint() {
+    try {
+      const canvas = document.createElement("canvas");
+      const gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+      if (gl) {
+        const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+        const renderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "") : "";
+        if (/Apple M\d|Apple GPU/i.test(renderer)) return "arm64";
+        if (/Intel|AMD|Radeon/i.test(renderer)) return "x64";
+      }
+    } catch (_) {}
+    return "";
+  }
+
+  function matchDesktopUpdateAssets(assets, platformOs, macArchHint) {
+    if (!Array.isArray(assets) || !assets.length) return [];
+    const usable = assets.filter((a) => {
+      const n = String((a && a.name) || "").toLowerCase();
+      return a && a.url && n && !/\.(sig|sha256|txt|json|yml|yaml)$/.test(n);
+    });
+
+    if (platformOs === "windows") {
+      const exe =
+        usable.find((a) => /setup\.exe$/i.test(a.name) && /(x64|x86_64)/i.test(a.name)) ||
+        usable.find((a) => /\.exe$/i.test(a.name)) ||
+        usable.find((a) => /\.msi$/i.test(a.name));
+      return exe ? [{ label: "Windows x64 (.exe)", asset: exe, primary: true }] : [];
+    }
+
+    if (platformOs === "linux") {
+      const appImg =
+        usable.find((a) => /\.appimage$/i.test(a.name) && /(amd64|x86_64|x64)/i.test(a.name)) ||
+        usable.find((a) => /\.appimage$/i.test(a.name));
+      const deb = usable.find((a) => /\.deb$/i.test(a.name));
+      const out = [];
+      if (appImg) out.push({ label: "Linux AppImage", asset: appImg, primary: true });
+      if (deb) out.push({ label: "Linux .deb", asset: deb, primary: !appImg });
+      return out;
+    }
+
+    // macOS: find Apple Silicon & Intel DMGs
+    const armDmg = usable.find((a) => /\.dmg$/i.test(a.name) && /(aarch64|arm64)/i.test(a.name));
+    const intelDmg = usable.find((a) => /\.dmg$/i.test(a.name) && /(x64|x86_64|intel)/i.test(a.name));
+    const out = [];
+    if (macArchHint === "x64") {
+      if (intelDmg) out.push({ label: "macOS Intel (.dmg)", asset: intelDmg, primary: true });
+      if (armDmg) out.push({ label: "macOS Apple Silicon (.dmg)", asset: armDmg, primary: !intelDmg });
+    } else {
+      if (armDmg) out.push({ label: "macOS Apple Silicon (.dmg)", asset: armDmg, primary: true });
+      if (intelDmg) out.push({ label: "macOS Intel (.dmg)", asset: intelDmg, primary: !armDmg });
+    }
+    if (!out.length) {
+      const anyDmg = usable.find((a) => /\.dmg$/i.test(a.name));
+      if (anyDmg) out.push({ label: "macOS (.dmg)", asset: anyDmg, primary: true });
+    }
+    return out;
+  }
 
   function mountReader(root) {
     if (root.dataset.mounted === "1") return;
@@ -1358,7 +1543,38 @@
     const tauriCore = isDesktopHost && window.__TAURI__ && window.__TAURI__.core ? window.__TAURI__.core : null;
     const hasTauriInvoke = Boolean(tauriCore && typeof tauriCore.invoke === "function");
     let tauriEngineFetchUnsupported = false;
-    const isStandaloneShell = Boolean(document.querySelector(".bb-app-bar"));
+    const isFullbleedHost = root.getAttribute("data-fullbleed") === "1";
+    const isStandaloneShell =
+      isDesktopHost || isFullbleedHost || Boolean(document.querySelector(".bb-app-bar"));
+
+    function detectHostPlatform() {
+      if (!isDesktopHost) return "web";
+      const attrOs = (root.getAttribute("data-host-os") || "").trim().toLowerCase();
+      if (attrOs) return attrOs;
+      const ua = `${navigator.platform || ""} ${navigator.userAgent || ""}`.toLowerCase();
+      if (ua.includes("win")) return "windows";
+      if (ua.includes("linux")) return "linux";
+      return "macos";
+    }
+    let hostPlatform = detectHostPlatform();
+    root.setAttribute("data-bb-platform", hostPlatform);
+
+    function syncMacFullscreenAttr() {
+      if (hostPlatform !== "macos") {
+        root.removeAttribute("data-bb-fullscreen");
+        return;
+      }
+      const isFs =
+        Boolean(document.fullscreenElement) ||
+        (window.screen &&
+          window.innerWidth >= window.screen.width &&
+          window.innerHeight >= window.screen.height);
+      if (isFs) root.setAttribute("data-bb-fullscreen", "1");
+      else root.removeAttribute("data-bb-fullscreen");
+    }
+    syncMacFullscreenAttr();
+    window.addEventListener("resize", syncMacFullscreenAttr);
+    document.addEventListener("fullscreenchange", syncMacFullscreenAttr);
 
     const savedLang = readStorage(STORAGE_KEYS.lang, "en");
     const legacyFontSize = Number(readStorage(STORAGE_KEYS.fontSize, 16)) || 16;
@@ -1381,9 +1597,30 @@
 
     const cachedSnapshot = readStorage(STORAGE_KEYS.deskSnapshot, null);
 
+    const savedUpdatePrefs = Object.assign(
+      { autoCheck: true, githubProxy: "" },
+      readStorage(STORAGE_KEYS.updatePrefs, {}) || {}
+    );
+    const savedUpdateCache = Object.assign(
+      {
+        lastCheckedAt: 0,
+        latestVersion: "",
+        releaseUrl: GITHUB_RELEASES_URL,
+        releaseNotes: "",
+        publishedAt: "",
+        assets: [],
+      },
+      readStorage(STORAGE_KEYS.updateCache, {}) || {}
+    );
+    const macArchHint = hostPlatform === "macos" ? detectMacCpuArchHint() : "";
+
     const state = {
       lang: savedLang === "zh" ? "zh" : "en",
       uiSettings: initialUiSettings,
+      updatePrefs: savedUpdatePrefs,
+      updateCache: savedUpdateCache,
+      updateChecking: false,
+      updateError: "",
       localFonts: [],
       activeView: "reader",
       settingsTab: "appearance",
@@ -1508,6 +1745,54 @@
       return `<button type="button" class="nnw-pro-pill" data-action="open-pro-modal" title="${escapeHtml(dict.proPillTip)}">${escapeHtml(label)}</button>`;
     }
 
+    function renderSidebarHeaderLeftHtml() {
+      if (hostPlatform === "macos") {
+        return `<div class="nnw-macos-traffic-spacer" data-tauri-drag-region aria-hidden="true"></div>`;
+      }
+      return `
+        <div class="nnw-brand-compact" data-tauri-drag-region>
+          <span class="nnw-brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none" shape-rendering="geometricPrecision">
+              <rect x="2" y="2" width="60" height="60" rx="15" fill="#2EC4B6"/>
+              <rect x="5" y="5" width="54" height="54" rx="12" fill="#0F161E"/>
+              <rect x="11" y="14" width="10" height="36" rx="2.2" fill="#182632"/>
+              <rect x="13" y="19" width="6" height="3.5" rx="1" fill="#38D9C0"/>
+              <rect x="13" y="26.5" width="6" height="3" rx="1" fill="#7691A8"/>
+              <rect x="13" y="33.5" width="6" height="3" rx="1" fill="#7691A8"/>
+              <rect x="23" y="14" width="13" height="36" rx="2.2" fill="#1E2E3C"/>
+              <rect x="25.2" y="19" width="8.6" height="4.5" rx="1" fill="#38D9C0"/>
+              <rect x="25.2" y="27" width="8.6" height="3.5" rx="1" fill="#E8F1F8"/>
+              <rect x="25.2" y="34" width="8.6" height="3.5" rx="1" fill="#E8F1F8"/>
+              <rect x="38" y="14" width="15" height="36" rx="2.2" fill="#141F29"/>
+              <rect x="40.5" y="19" width="10" height="4" rx="1" fill="#E8F1F8"/>
+              <rect x="40.5" y="26.5" width="10" height="2.6" rx="0.85" fill="#7691A8"/>
+              <rect x="40.5" y="31.5" width="10" height="2.6" rx="0.85" fill="#7691A8"/>
+              <rect x="40.5" y="36.5" width="10" height="2.6" rx="0.85" fill="#7691A8"/>
+            </svg>
+          </span>
+          <span class="nnw-brand-title" data-tauri-drag-region>BriefBox</span>
+        </div>
+      `;
+    }
+
+    function renderWinControlsHtml() {
+      if (hostPlatform !== "windows") return "";
+      const dict = t();
+      return `
+        <div class="nnw-win-controls">
+          <button type="button" class="nnw-win-btn" data-action="win-minimize" title="${escapeHtml(dict.winMinTip || "Minimize")}" aria-label="Minimize">
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.2"><line x1="1" y1="5" x2="9" y2="5"/></svg>
+          </button>
+          <button type="button" class="nnw-win-btn" data-action="win-maximize" title="${escapeHtml(dict.winMaxTip || "Maximize")}" aria-label="Maximize">
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="1.5" y="1.5" width="7" height="7" rx="0.8"/></svg>
+          </button>
+          <button type="button" class="nnw-win-btn is-close" data-action="win-close" title="${escapeHtml(dict.winCloseTip || "Close")}" aria-label="Close">
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><line x1="1.8" y1="1.8" x2="8.2" y2="8.2"/><line x1="8.2" y1="1.8" x2="1.8" y2="8.2"/></svg>
+          </button>
+        </div>
+      `;
+    }
+
     root.style.setProperty("--nnw-article-size", `${state.fontSize}px`);
     root.dataset.mobilePane = state.mobilePane;
 
@@ -1523,12 +1808,12 @@
 
     root.innerHTML = `
       <aside class="nnw-pane nnw-pane-feeds">
-        <div class="nnw-toolbar" id="nnw-sidebar-toolbar"></div>
+        <div class="nnw-toolbar" id="nnw-sidebar-toolbar" data-tauri-drag-region></div>
         <div class="nnw-scroll nnw-sidebar-body" id="nnw-sidebar-scroll"></div>
       </aside>
 
       <section class="nnw-pane nnw-pane-list">
-        <div class="nnw-toolbar" id="nnw-list-toolbar"></div>
+        <div class="nnw-toolbar" id="nnw-list-toolbar" data-tauri-drag-region></div>
         <div class="nnw-search-bar">
           <div class="nnw-search-box">
             <span class="nnw-search-icon">${lucide("search", 13)}</span>
@@ -1541,7 +1826,7 @@
       </section>
 
       <article class="nnw-pane nnw-pane-detail">
-        <div class="nnw-toolbar" id="nnw-detail-toolbar"></div>
+        <div class="nnw-toolbar" id="nnw-detail-toolbar" data-tauri-drag-region></div>
         <div class="nnw-detail-workspace">
           <div class="nnw-scroll nnw-article-scroll" id="nnw-detail-scroll"></div>
           <aside class="nnw-notes-drawer is-hidden" id="nnw-notes-drawer"></aside>
@@ -1796,23 +2081,91 @@
       return dict.defaultListFallback;
     }
 
+    function hasAvailableUpdate() {
+      const latest = state.updateCache && state.updateCache.latestVersion;
+      return Boolean(latest && isNewerSemver(latest, APP_VERSION));
+    }
+
+    function persistUpdatePrefs(patch) {
+      state.updatePrefs = Object.assign({ autoCheck: true, githubProxy: "" }, state.updatePrefs, patch || {});
+      writeStorage(STORAGE_KEYS.updatePrefs, state.updatePrefs);
+    }
+
+    async function checkAppUpdates(manual) {
+      if (state.updateChecking) return;
+      state.updateChecking = true;
+      state.updateError = "";
+      if (state.activeView === "settings") renderSettingsPage();
+
+      try {
+        const res = await fetch(GITHUB_RELEASE_API, {
+          method: "GET",
+          headers: { Accept: "application/vnd.github+json" },
+        });
+        if (!res.ok) {
+          throw new Error(res.status === 403 ? "GitHub API rate limit (HTTP 403)" : `HTTP ${res.status}`);
+        }
+        const rel = await res.json();
+        const tag = String((rel && rel.tag_name) || "").trim();
+        const latestVer = tag.replace(/^[vV]/, "");
+        if (!latestVer) throw new Error("Invalid release tag");
+
+        const assets = Array.isArray(rel.assets)
+          ? rel.assets.map((a) => ({
+              name: String((a && a.name) || ""),
+              url: String((a && a.browser_download_url) || ""),
+              size: Number((a && a.size) || 0),
+            }))
+          : [];
+
+        state.updateCache = {
+          lastCheckedAt: Math.floor(Date.now() / 1000),
+          latestVersion: latestVer,
+          releaseUrl: String(rel.html_url || GITHUB_RELEASES_URL),
+          releaseNotes: String(rel.body || "").trim().slice(0, 6000),
+          publishedAt: String(rel.published_at || ""),
+          assets,
+        };
+        writeStorage(STORAGE_KEYS.updateCache, state.updateCache);
+        renderToolbarsAndSearch();
+        if (state.activeView === "settings") renderSettingsPage();
+
+        if (manual) {
+          if (hasAvailableUpdate()) {
+            showToast(t().updToastFound(latestVer));
+          } else {
+            showToast(t().updToastLatest(APP_VERSION));
+          }
+        }
+      } catch (err) {
+        state.updateError = String((err && err.message) || err || "Update check failed");
+        if (state.activeView === "settings") renderSettingsPage();
+        if (manual) showToast(state.updateError);
+      } finally {
+        state.updateChecking = false;
+        if (state.activeView === "settings") renderSettingsPage();
+      }
+    }
+
     function renderToolbarsAndSearch() {
       const dict = t();
       const syncTip = state.syncStatus.lastSyncAt
         ? dict.lastSyncTip(formatFullTime(state.syncStatus.lastSyncAt))
         : dict.syncNowTip;
+      const updAvail = hasAvailableUpdate();
+      const gearTip = updAvail
+        ? dict.settingsBtnTip + dict.updGearTipSuffix(state.updateCache.latestVersion)
+        : dict.settingsBtnTip;
+      const gearDotHtml = updAvail ? `<span class="nnw-update-dot" aria-hidden="true"></span>` : "";
 
       elSidebarToolbar.innerHTML = `
-        <div class="nnw-segmented" role="tablist" aria-label="${escapeHtml(dict.sidebarAria)}">
-          <button type="button" class="nnw-seg-btn${state.sidebarMode === "folders" ? " is-active" : ""}" data-action="sidebar-mode" data-mode="folders">${escapeHtml(dict.modeFolders)}</button>
-          <button type="button" class="nnw-seg-btn${state.sidebarMode === "flat" ? " is-active" : ""}" data-action="sidebar-mode" data-mode="flat">${escapeHtml(dict.modeFlat)}</button>
-        </div>
+        ${renderSidebarHeaderLeftHtml()}
         <div class="nnw-toolbar-group">
-          <button type="button" class="nnw-btn" data-action="sync" title="${escapeHtml(syncTip)}">
+          <button type="button" class="nnw-btn nnw-btn-ghost" data-action="sync" title="${escapeHtml(syncTip)}">
             <span class="nnw-sync-icon${state.syncStatus.syncing ? " nnw-spin" : ""}">${lucide("refresh-cw", 13)}</span>
             <span>${escapeHtml(dict.syncBtn)}</span>
           </button>
-          <button type="button" class="nnw-btn nnw-btn-icon-only" data-action="open-settings" title="${escapeHtml(dict.settingsBtnTip)}">${lucide("settings", 14)}</button>
+          <button type="button" class="nnw-btn nnw-btn-ghost nnw-btn-icon-only nnw-settings-gear-btn" data-action="open-settings" title="${escapeHtml(gearTip)}">${lucide("settings", 14)}${gearDotHtml}</button>
           ${renderLangButtonHtml("nnw-mobile-only")}
         </div>
       `;
@@ -1821,34 +2174,31 @@
       const disAttr = state.selectedScope === "all_unread" ? "disabled" : "";
 
       elListToolbar.innerHTML = `
-        <div class="nnw-toolbar-group" style="min-width:0;flex:1;">
+        <div class="nnw-toolbar-group" style="min-width:0;flex:1;" data-tauri-drag-region>
           <button type="button" class="nnw-btn nnw-mobile-back" data-action="mobile-nav" data-pane="feeds">${lucide("chevron-left", 13)}<span>${escapeHtml(dict.mobileBackFeeds.replace(/^‹\s*/, ""))}</span></button>
-          <span class="nnw-toolbar-title">${escapeHtml(currentScopeTitle())}</span>
+          <span class="nnw-toolbar-title" data-tauri-drag-region>${escapeHtml(currentScopeTitle())}</span>
         </div>
         <div class="nnw-toolbar-group">
           <div class="nnw-segmented">
             <button type="button" class="nnw-seg-btn${effectiveUnread === "0" ? " is-active" : ""}" data-action="filter-unread" data-unread="0" ${disAttr}>${escapeHtml(dict.filterAll)}</button>
             <button type="button" class="nnw-seg-btn${effectiveUnread === "1" ? " is-active" : ""}" data-action="filter-unread" data-unread="1" ${disAttr}>${escapeHtml(dict.filterUnread)}</button>
           </div>
-          <button type="button" class="nnw-btn" data-action="mark-scope-read" title="${escapeHtml(dict.markScopeReadTip)}">${lucide("check-check", 13)}<span>${escapeHtml(dict.markScopeReadBtn)}</span></button>
+          <button type="button" class="nnw-btn nnw-btn-ghost" data-action="mark-scope-read" title="${escapeHtml(dict.markScopeReadTip)}">${lucide("check-check", 13)}<span>${escapeHtml(dict.markScopeReadBtn)}</span></button>
         </div>
       `;
 
       if (elListAiBar) {
         elListAiBar.innerHTML = `
           <div class="nnw-toolbar-group">
-            <button type="button" class="nnw-btn${state.aiFilterActive ? " is-active" : ""}" style="height:24px;padding:0 8px;font-size:11.5px;" data-action="toggle-ai-filter" ${state.aiFilterLoading ? "disabled" : ""}>
+            <button type="button" class="nnw-btn nnw-ai-chip${state.aiFilterActive ? " is-active" : ""}" data-action="toggle-ai-filter" ${state.aiFilterLoading ? "disabled" : ""}>
               ${lucide("list-filter", 12)}
               <span>${escapeHtml(state.aiFilterLoading ? dict.aiFilteringBtn : dict.aiFilterBtn)}</span>
             </button>
-            <button type="button" class="nnw-btn${state.titleTransOpen ? " is-active" : ""}" style="height:24px;padding:0 8px;font-size:11.5px;" data-action="toggle-title-trans" ${state.titleTransLoading ? "disabled" : ""}>
+            <button type="button" class="nnw-btn nnw-ai-chip${state.titleTransOpen ? " is-active" : ""}" data-action="toggle-title-trans" ${state.titleTransLoading ? "disabled" : ""}>
               ${lucide("languages", 12)}
               <span>${escapeHtml(state.titleTransLoading ? dict.aiTransLoading : dict.batchTitleTransBtn)}</span>
             </button>
           </div>
-          <button type="button" class="nnw-btn nnw-btn-icon-only" style="height:24px;width:24px;" data-action="open-ai-settings" title="${escapeHtml(dict.setNavAi)}">
-            ${lucide("cpu", 12)}
-          </button>
         `;
       }
 
@@ -1907,8 +2257,15 @@
             </button>
           </div>
         </div>
-        <div class="nnw-section-label">
-          <span>${escapeHtml(dict.subsSection(state.feeds.length))}</span>
+        <div class="nnw-section-label nnw-feeds-section-head">
+          <span class="nnw-section-label-left">
+            <span>${escapeHtml(dict.subsSectionTitle || "Feeds")}</span>
+            <span class="nnw-sec-count">${state.feeds.length}</span>
+          </span>
+          <div class="nnw-feed-mode-switch" role="tablist" aria-label="${escapeHtml(dict.sidebarAria)}">
+            <button type="button" class="nnw-feed-mode-btn${state.sidebarMode === "folders" ? " is-active" : ""}" data-action="sidebar-mode" data-mode="folders">${escapeHtml(dict.modeFolders)}</button>
+            <button type="button" class="nnw-feed-mode-btn${state.sidebarMode === "flat" ? " is-active" : ""}" data-action="sidebar-mode" data-mode="flat">${escapeHtml(dict.modeFlat)}</button>
+          </div>
         </div>
       `);
 
@@ -2379,19 +2736,19 @@
       });
 
       elDetailToolbar.innerHTML = `
-        <div class="nnw-detail-meta-left">
+        <div class="nnw-detail-meta-left" data-tauri-drag-region>
           <button type="button" class="nnw-btn nnw-mobile-back" data-action="mobile-nav" data-pane="list">${lucide("chevron-left", 13)}<span>${escapeHtml(dict.mobileBackList.replace(/^‹\s*/, ""))}</span></button>
-          <span class="nnw-toolbar-title" style="display:inline-flex;align-items:center;gap:6px;">
+          <span class="nnw-toolbar-title" style="display:inline-flex;align-items:center;gap:6px;" data-tauri-drag-region>
             ${lucide("highlighter", 14)}
-            <span>${escapeHtml(dict.notebookTitle)} (${filtered.length})</span>
+            <span data-tauri-drag-region>${escapeHtml(dict.notebookTitle)} (${filtered.length})</span>
           </span>
         </div>
         <div class="nnw-toolbar-group">
-          <button type="button" class="nnw-btn" data-action="copy-global-notes-md">${lucide("copy", 13)}<span>${escapeHtml(dict.copyMdBtn)}</span></button>
-          <button type="button" class="nnw-btn" data-action="export-notes-md">${lucide("download", 13)}<span>${escapeHtml(dict.exportMdBtn)}</span></button>
-          <button type="button" class="nnw-btn" data-action="export-notes-json">${lucide("download", 13)}<span>${escapeHtml(dict.exportJsonBtn)}</span></button>
-          <button type="button" class="nnw-btn nnw-btn-icon-only" data-action="open-settings" title="${escapeHtml(dict.settingsBtnTip)}">${lucide("settings", 14)}</button>
+          <button type="button" class="nnw-btn nnw-btn-ghost" data-action="copy-global-notes-md">${lucide("copy", 13)}<span>${escapeHtml(dict.copyMdBtn)}</span></button>
+          <button type="button" class="nnw-btn nnw-btn-ghost" data-action="export-notes-md">${lucide("download", 13)}<span>${escapeHtml(dict.exportMdBtn)}</span></button>
+          <button type="button" class="nnw-btn nnw-btn-ghost" data-action="export-notes-json">${lucide("download", 13)}<span>${escapeHtml(dict.exportJsonBtn)}</span></button>
           ${renderLangButtonHtml("")}
+          ${renderWinControlsHtml()}
         </div>
       `;
 
@@ -2448,15 +2805,15 @@
       if (!entry) {
         elNotesDrawer.classList.add("is-hidden");
         elDetailToolbar.innerHTML = `
-          <div class="nnw-detail-meta-left">
+          <div class="nnw-detail-meta-left" data-tauri-drag-region>
             <button type="button" class="nnw-btn nnw-mobile-back" data-action="mobile-nav" data-pane="list">${lucide("chevron-left", 13)}<span>${escapeHtml(dict.mobileBackList.replace(/^‹\s*/, ""))}</span></button>
-            <span class="nnw-detail-date">${escapeHtml(dict.readerViewLabel)}</span>
+            <span class="nnw-detail-date" data-tauri-drag-region>${escapeHtml(dict.readerViewLabel)}</span>
           </div>
           <div class="nnw-toolbar-group">
             ${renderTypoPopoverHtml(dict)}
-            <button type="button" class="nnw-btn" data-action="open-settings" title="${escapeHtml(dict.settingsBtnTip)}">${lucide("settings", 13)}<span>${escapeHtml(dict.settingsShortBtn)}</span></button>
             ${renderLicensePillHtml()}
             ${renderLangButtonHtml("")}
+            ${renderWinControlsHtml()}
           </div>
         `;
         elDetailScroll.innerHTML = `
@@ -2490,10 +2847,10 @@
       const hlCount = hlList.length;
 
       elDetailToolbar.innerHTML = `
-        <div class="nnw-detail-meta-left">
+        <div class="nnw-detail-meta-left" data-tauri-drag-region>
           <button type="button" class="nnw-btn nnw-mobile-back" data-action="mobile-nav" data-pane="list">${lucide("chevron-left", 13)}<span>${escapeHtml(dict.mobileBackList.replace(/^‹\s*/, ""))}</span></button>
-          <span class="nnw-detail-source-pill" title="${escapeHtml(entry.feedTitle)}">${escapeHtml(entry.feedTitle)}</span>
-          <span class="nnw-detail-date">${escapeHtml(formatFullTime(entry.publishedAt))}</span>
+          <span class="nnw-detail-source-pill" title="${escapeHtml(entry.feedTitle)}" data-tauri-drag-region>${escapeHtml(entry.feedTitle)}</span>
+          <span class="nnw-detail-date" data-tauri-drag-region>${escapeHtml(formatFullTime(entry.publishedAt))}</span>
         </div>
         <div class="nnw-toolbar-group">
           <div class="nnw-capsule">
@@ -2522,20 +2879,20 @@
             </button>
           </div>
 
-          <button type="button" class="nnw-btn${hlCount > 0 || state.notesDrawerOpen ? " is-note-active" : ""}" data-action="toggle-notes-drawer" title="${escapeHtml(dict.notesDrawerTip)}">
+          <button type="button" class="nnw-btn nnw-btn-ghost${hlCount > 0 || state.notesDrawerOpen ? " is-note-active" : ""}" data-action="toggle-notes-drawer" title="${escapeHtml(dict.notesDrawerTip)}">
             ${lucide("highlighter", 13)}
             <span>${escapeHtml(dict.notesDrawerBtn)}${hlCount > 0 ? ` (${hlCount})` : ""}</span>
           </button>
 
           ${renderTypoPopoverHtml(dict)}
 
-          <a class="nnw-btn nnw-btn-primary" href="${escapeHtml(resolveSafeUrl(entry.url, "", false) || "#")}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(dict.openOriginalTip)}">
+          <a class="nnw-btn nnw-btn-ghost" href="${escapeHtml(resolveSafeUrl(entry.url, "", false) || "#")}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(dict.openOriginalTip)}">
             <span>${escapeHtml(dict.openOriginalBtn)}</span>
             ${lucide("external-link", 12)}
           </a>
-          <button type="button" class="nnw-btn nnw-btn-icon-only" data-action="open-settings" title="${escapeHtml(dict.settingsBtnTip)}">${lucide("settings", 13)}</button>
           ${renderLicensePillHtml()}
           ${renderLangButtonHtml("")}
+          ${renderWinControlsHtml()}
         </div>
       `;
 
@@ -3117,9 +3474,132 @@
         `;
       } else {
         const lic = state.license || {};
+        const isDeskEdition = isDesktopHost || lic.edition === "desktop";
+        const upd = state.updateCache || {};
+        const prefs = state.updatePrefs || { autoCheck: true, githubProxy: "" };
+        const updAvail = hasAvailableUpdate();
+        const lastChkText = upd.lastCheckedAt
+          ? dict.updLastChecked(formatFullTime(upd.lastCheckedAt))
+          : dict.updNeverChecked;
+
+        let updStatusBannerHtml = "";
+        if (updAvail) {
+          const safeRelUrl = resolveSafeUrl(upd.releaseUrl, "", false) || GITHUB_RELEASES_URL;
+          const pubDateTxt = upd.publishedAt ? upd.publishedAt.slice(0, 10) : "";
+          const notesHtml = upd.releaseNotes
+            ? `<div class="nnw-update-notes">${escapeHtml(upd.releaseNotes)}</div>`
+            : "";
+
+          let actionAreaHtml = "";
+          if (isDeskEdition) {
+            const matched = matchDesktopUpdateAssets(
+              upd.assets || [],
+              hostPlatform === "web" ? "macos" : hostPlatform,
+              macArchHint
+            );
+            const dlBtnsHtml = matched
+              .map((mItem) => {
+                const mb = mItem.asset.size > 0 ? (mItem.asset.size / (1024 * 1024)).toFixed(1) : "";
+                const dlUrl = buildProxiedGithubAssetUrl(mItem.asset.url, prefs.githubProxy);
+                const btnCls = mItem.primary ? "nnw-btn-solid" : "nnw-btn-outline";
+                return `<a class="${btnCls}" href="${escapeHtml(dlUrl)}" target="_blank" rel="noopener noreferrer" style="height:30px;font-size:12.5px;gap:5px;text-decoration:none;">
+                  ${lucide("download", 13)}
+                  <span>${escapeHtml(dict.updDownloadAssetBtn(mItem.label, mb))}</span>
+                </a>`;
+              })
+              .join("");
+
+            actionAreaHtml = `
+              <div class="nnw-color-row">
+                ${dlBtnsHtml}
+                <a class="nnw-btn-outline" href="${escapeHtml(safeRelUrl)}" target="_blank" rel="noopener noreferrer" style="height:30px;font-size:12.5px;gap:5px;">
+                  <span>${escapeHtml(dict.updOpenReleaseBtn)}</span>
+                  ${lucide("external-link", 12)}
+                </a>
+              </div>
+            `;
+          } else {
+            actionAreaHtml = `
+              <div style="font-size:12px;color:var(--color-text-base);">${escapeHtml(dict.updDockerHint)}</div>
+              <div class="nnw-code-copy-row">
+                <code>${escapeHtml(DOCKER_UPGRADE_CMD)}</code>
+                <button type="button" class="nnw-btn-outline" style="height:27px;padding:0 10px;font-size:12px;gap:4px;" data-action="copy-docker-upgrade">
+                  ${lucide("copy", 12)}
+                  <span>${escapeHtml(dict.updCopyDockerBtn)}</span>
+                </button>
+              </div>
+              <div class="nnw-color-row">
+                <a class="nnw-btn-outline" href="${escapeHtml(safeRelUrl)}" target="_blank" rel="noopener noreferrer" style="height:29px;font-size:12px;gap:5px;">
+                  <span>${escapeHtml(dict.updOpenReleaseBtn)}</span>
+                  ${lucide("external-link", 12)}
+                </a>
+              </div>
+            `;
+          }
+
+          updStatusBannerHtml = `
+            <div class="nnw-update-banner">
+              <div class="nnw-update-banner-head">
+                <span class="nnw-update-new-title">
+                  ${lucide("package", 14)}
+                  <span>${escapeHtml(dict.updNewBadge(upd.latestVersion))}</span>
+                </span>
+                ${pubDateTxt ? `<span style="font-size:11.5px;color:var(--color-text-subdue);font-family:var(--nnw-font-mono);">${escapeHtml(pubDateTxt)}</span>` : ""}
+              </div>
+              ${notesHtml}
+              ${actionAreaHtml}
+            </div>
+          `;
+        } else if (state.updateError) {
+          updStatusBannerHtml = `<div class="nnw-alert">${escapeHtml(state.updateError)}</div>`;
+        } else if (upd.lastCheckedAt) {
+          updStatusBannerHtml = `
+            <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--color-positive);">
+              ${lucide("circle-check", 14)}
+              <span>${escapeHtml(dict.updUpToDate)} (v${escapeHtml(APP_VERSION)})</span>
+            </div>
+          `;
+        }
+
         mainHtml = `
           <div class="nnw-set-card">
-            <div class="nnw-set-title">${escapeHtml(dict.setNavAbout)}</div>
+            <div class="nnw-set-card-head">
+              <div>
+                <div class="nnw-set-title" style="display:flex;align-items:center;gap:8px;">
+                  <span>${escapeHtml(dict.updCardTitle)}</span>
+                  <span class="nnw-ai-meta-pill">v${escapeHtml(APP_VERSION)}</span>
+                </div>
+                <div class="nnw-set-desc">${escapeHtml(dict.updCardDesc)}</div>
+              </div>
+              <div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex-shrink:0;">
+                <button type="button" class="nnw-btn-outline" style="height:30px;font-size:12.5px;gap:5px;" data-action="check-updates" ${state.updateChecking ? "disabled" : ""}>
+                  <span class="${state.updateChecking ? "nnw-spin" : ""}" style="display:inline-flex;">${lucide("refresh-cw", 12)}</span>
+                  <span>${escapeHtml(state.updateChecking ? dict.updCheckingBtn : dict.updCheckBtn)}</span>
+                </button>
+                <span style="font-size:11px;color:var(--color-text-subdue);">${escapeHtml(lastChkText)}</span>
+              </div>
+            </div>
+
+            ${updStatusBannerHtml}
+
+            <div style="padding-top:10px;border-top:1px solid var(--color-separator);display:flex;flex-direction:column;gap:12px;">
+              <label class="nnw-checkbox-label">
+                <input type="checkbox" id="nnw-upd-autocheck" ${prefs.autoCheck !== false ? "checked" : ""} />
+                <span>${escapeHtml(dict.updAutoCheckLabel)}</span>
+              </label>
+
+              <div class="nnw-field">
+                <label class="nnw-label" for="nnw-upd-proxy">${escapeHtml(dict.updProxyLabel)}</label>
+                <div class="nnw-input-row">
+                  <input type="url" id="nnw-upd-proxy" class="nnw-input" value="${escapeHtml(prefs.githubProxy || "")}" placeholder="${escapeHtml(dict.updProxyPlaceholder)}" />
+                  <button type="button" class="nnw-btn-outline" data-action="save-update-proxy">${escapeHtml(dict.saveBtn || "Save")}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="nnw-set-card">
+            <div class="nnw-set-title">${escapeHtml(dict.setShortcutsTitle)}</div>
             <div class="nnw-shortcuts" style="justify-content:flex-start;max-width:none;">
               <span><kbd class="nnw-kbd">j</kbd>/<kbd class="nnw-kbd">k</kbd> ${escapeHtml(dict.scPrevNext)}</span>
               <span><kbd class="nnw-kbd">m</kbd> ${escapeHtml(dict.scRead)}</span>
@@ -3146,20 +3626,21 @@
       }
 
       elSettingsPage.innerHTML = `
-        <div class="nnw-settings-topbar">
-          <div class="nnw-toolbar-group">
+        <div class="nnw-settings-topbar" data-tauri-drag-region>
+          <div class="nnw-toolbar-group" data-tauri-drag-region>
             <button type="button" class="nnw-btn-outline" data-action="close-settings" style="height:30px;display:inline-flex;align-items:center;gap:5px;">
               ${lucide("arrow-left", 13)}
               <span>${escapeHtml(dict.backToReaderBtn)}</span>
             </button>
-            <span class="nnw-toolbar-title" style="margin-left:6px;display:inline-flex;align-items:center;gap:6px;">
+            <span class="nnw-toolbar-title" style="margin-left:6px;display:inline-flex;align-items:center;gap:6px;" data-tauri-drag-region>
               ${lucide("settings", 15)}
-              <span>${escapeHtml(dict.settingsTitle)}</span>
+              <span data-tauri-drag-region>${escapeHtml(dict.settingsTitle)}</span>
             </span>
           </div>
           <div class="nnw-toolbar-group">
             <button type="button" class="nnw-btn-outline" data-action="reset-ui-settings" style="height:28px;font-size:12px;">${escapeHtml(dict.resetDefaultsBtn)}</button>
             ${renderLangButtonHtml("")}
+            ${renderWinControlsHtml()}
           </div>
         </div>
         <div class="nnw-settings-layout">
@@ -3169,7 +3650,11 @@
             <button type="button" class="nnw-settings-nav-btn${tab === "ai" ? " is-active" : ""}" data-settings-tab="ai">${lucide("cpu", 14)}<span>${escapeHtml(dict.setNavAi)}</span></button>
             <button type="button" class="nnw-settings-nav-btn${tab === "wechat" ? " is-active" : ""}" data-settings-tab="wechat">${lucide("message-square", 14)}<span>${escapeHtml(dict.setNavWechat)}</span></button>
             <button type="button" class="nnw-settings-nav-btn${tab === "feeds" ? " is-active" : ""}" data-settings-tab="feeds">${lucide("rss", 14)}<span>${escapeHtml(dict.setNavFeeds)}</span></button>
-            <button type="button" class="nnw-settings-nav-btn${tab === "about" ? " is-active" : ""}" data-settings-tab="about">${lucide("keyboard", 14)}<span>${escapeHtml(dict.setNavAbout)}</span></button>
+            <button type="button" class="nnw-settings-nav-btn${tab === "about" ? " is-active" : ""}" data-settings-tab="about">
+              ${lucide("package", 14)}
+              <span style="flex:1;">${escapeHtml(dict.setNavAbout)}</span>
+              ${hasAvailableUpdate() ? `<span class="nnw-update-nav-pill">v${escapeHtml(state.updateCache.latestVersion)}</span>` : ""}
+            </button>
           </nav>
           <div class="nnw-settings-main">
             <div class="nnw-settings-inner">${mainHtml}</div>
@@ -4816,6 +5301,17 @@
 
     root.addEventListener("change", (ev) => {
       const id = ev.target && ev.target.id;
+      if (id === "nnw-upd-autocheck") {
+        persistUpdatePrefs({ autoCheck: Boolean(ev.target.checked) });
+        return;
+      }
+      if (id === "nnw-upd-proxy") {
+        const check = sanitizeUpdateProxyPrefix(ev.target.value);
+        if (check.ok) {
+          persistUpdatePrefs({ githubProxy: check.value });
+        }
+        return;
+      }
       if (id === "nnw-set-ui-font") {
         persistUiSettings({ uiFont: ev.target.value });
         renderSettingsPage();
@@ -5665,9 +6161,50 @@
       const actionBtn = ev.target.closest("[data-action]");
       if (actionBtn) {
         const act = actionBtn.dataset.action;
+        if (act === "win-minimize" || act === "win-maximize" || act === "win-close") {
+          const cmdAct =
+            act === "win-minimize"
+              ? "minimize"
+              : act === "win-maximize"
+              ? "toggle_maximize"
+              : "close";
+          if (hasTauriInvoke) {
+            tauriCore.invoke("window_control", { action: cmdAct }).catch(() => {});
+          } else if (window.__TAURI__ && window.__TAURI__.window && window.__TAURI__.window.getCurrentWindow) {
+            const win = window.__TAURI__.window.getCurrentWindow();
+            if (cmdAct === "minimize" && win.minimize) win.minimize();
+            else if (cmdAct === "toggle_maximize" && win.toggleMaximize) win.toggleMaximize();
+            else if (cmdAct === "close" && win.close) win.close();
+          }
+          return;
+        }
         if (act === "open-settings") {
           ev.stopPropagation();
-          openSettingsPage();
+          openSettingsPage(hasAvailableUpdate() ? "about" : undefined);
+          return;
+        }
+        if (act === "check-updates") {
+          checkAppUpdates(true);
+          return;
+        }
+        if (act === "save-update-proxy") {
+          const inp = root.querySelector("#nnw-upd-proxy");
+          const raw = (inp && inp.value) || "";
+          const check = sanitizeUpdateProxyPrefix(raw);
+          if (!check.ok) {
+            showToast(t().updProxyInvalidToast);
+            return;
+          }
+          persistUpdatePrefs({ githubProxy: check.value });
+          renderSettingsPage();
+          showToast(t().updProxySavedToast);
+          return;
+        }
+        if (act === "copy-docker-upgrade") {
+          navigator.clipboard
+            .writeText(DOCKER_UPGRADE_CMD)
+            .then(() => showToast(t().updDockerCopiedToast))
+            .catch(() => {});
           return;
         }
         if (act === "close-settings") {
@@ -7210,6 +7747,15 @@
         pollSyncUntilDone();
       }
     });
+
+    setTimeout(() => {
+      if (state.updatePrefs && state.updatePrefs.autoCheck !== false) {
+        const lastMs = Number((state.updateCache && state.updateCache.lastCheckedAt) || 0) * 1000;
+        if (Date.now() - lastMs >= UPDATE_CHECK_INTERVAL_MS) {
+          checkAppUpdates(false);
+        }
+      }
+    }, 4000);
 
     setInterval(() => {
       if (document.visibilityState === "visible" && !state.syncStatus.syncing && !state.modal) {
