@@ -4,7 +4,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.1.2";
+  const APP_VERSION = "1.1.3";
   const GITHUB_RELEASE_API = "https://api.github.com/repos/yanic-lab/briefbox/releases/latest";
   const GITHUB_RELEASES_URL = "https://github.com/yanic-lab/briefbox/releases";
   const UPDATE_CHECK_INTERVAL_MS = 12 * 3600 * 1000;
@@ -14,6 +14,7 @@
     lang: "nnw_lang",
     sidebarMode: "nnw_sidebar_mode",
     collapsed: "nnw_collapsed_folders",
+    uiFontSize: "nnw_ui_font_size",
     fontSize: "nnw_font_size",
     serif: "nnw_use_serif",
     uiSettings: "nnw_ui_settings_v1",
@@ -30,6 +31,7 @@
     customUiFont: "",
     articleFont: "follow-ui",
     customArticleFont: "",
+    uiFontSize: 15,
     fontSize: 16,
     lineHeight: "normal",
     contentWidth: "normal",
@@ -392,8 +394,9 @@
       customFontPlaceholder: 'e.g. LXGW WenKai, Source Han Serif SC, Georgia',
       detectLocalFontsBtn: "Load Installed Fonts",
       localFontsLoaded: (n) => `Detected ${n} installed fonts`,
-      setLayoutTitle: "Font Size, Line Spacing & Reading Width",
-      setLayoutDesc: "Fine-tune reading comfort for long-form articles.",
+      setLayoutTitle: "Font Sizes, Line Spacing & Reading Width",
+      setLayoutDesc: "Adjust global interface text/control size independently from article reading typography.",
+      labelUiFontSize: (px) => `Interface & Control Size (${px}px)`,
       labelFontSize: (px) => `Article Font Size (${px}px)`,
       labelLineHeight: "Line Height",
       lhCompact: "Compact (1.6)",
@@ -829,8 +832,9 @@
       customFontPlaceholder: "输入本机字体名，如：LXGW WenKai, 霞鹜文楷, 思源宋体",
       detectLocalFontsBtn: "读取本机已装字体",
       localFontsLoaded: (n) => `已识别 ${n} 款本机字体`,
-      setLayoutTitle: "正文字号、行高与阅读版心",
-      setLayoutDesc: "针对长文深度阅读微调舒适的字号、行距与行宽。",
+      setLayoutTitle: "界面与正文字号、行高及版心",
+      setLayoutDesc: "可统一调整除正文外的界面与操作字号，并独立微调长文阅读字号、行距与行宽。",
+      labelUiFontSize: (px) => `界面与操作字号 (${px}px)`,
       labelFontSize: (px) => `正文阅读字号 (${px}px)`,
       labelLineHeight: "正文行距",
       lhCompact: "紧凑 (1.6)",
@@ -1577,6 +1581,7 @@
     document.addEventListener("fullscreenchange", syncMacFullscreenAttr);
 
     const savedLang = readStorage(STORAGE_KEYS.lang, "en");
+    const legacyUiFontSize = Number(readStorage(STORAGE_KEYS.uiFontSize, 15)) || 15;
     const legacyFontSize = Number(readStorage(STORAGE_KEYS.fontSize, 16)) || 16;
     const legacySerif = Boolean(readStorage(STORAGE_KEYS.serif, false));
     let legacyTheme = "midnight-teal";
@@ -1589,6 +1594,7 @@
       DEFAULT_UI_SETTINGS,
       {
         theme: legacyTheme,
+        uiFontSize: legacyUiFontSize,
         fontSize: legacyFontSize,
         articleFont: legacySerif ? "editorial-serif" : "follow-ui",
       },
@@ -1686,6 +1692,7 @@
       loadingDetail: false,
       useExtracted: false,
       extracting: false,
+      uiFontSize: Number(initialUiSettings.uiFontSize) || 15,
       fontSize: Number(initialUiSettings.fontSize) || 16,
       isSerif: initialUiSettings.articleFont === "editorial-serif",
       mobilePane: "feeds",
@@ -1793,6 +1800,7 @@
       `;
     }
 
+    root.style.setProperty("--nnw-ui-size", `${state.uiFontSize}px`);
     root.style.setProperty("--nnw-article-size", `${state.fontSize}px`);
     root.dataset.mobilePane = state.mobilePane;
 
@@ -1920,6 +1928,10 @@
         document.documentElement.style.setProperty("--bb-ui-font", uiStack);
       }
 
+      const uiSize = Math.max(12, Math.min(19, Number(cfg.uiFontSize) || 15));
+      state.uiFontSize = uiSize;
+      root.style.setProperty("--nnw-ui-size", `${uiSize}px`);
+
       const fSize = Math.max(13, Math.min(24, Number(cfg.fontSize) || 16));
       state.fontSize = fSize;
       state.isSerif = cfg.articleFont === "editorial-serif";
@@ -1936,6 +1948,7 @@
     function persistUiSettings(patch, syncRemote) {
       state.uiSettings = Object.assign({}, DEFAULT_UI_SETTINGS, state.uiSettings, patch || {});
       writeStorage(STORAGE_KEYS.uiSettings, state.uiSettings);
+      writeStorage(STORAGE_KEYS.uiFontSize, state.uiSettings.uiFontSize);
       writeStorage(STORAGE_KEYS.fontSize, state.uiSettings.fontSize);
       writeStorage(STORAGE_KEYS.serif, state.uiSettings.articleFont === "editorial-serif");
       applyUiSettingsToDom(state.uiSettings);
@@ -2307,7 +2320,7 @@
               ${
                 list.length
                   ? list.map((fd) => renderFeedRowHtml(fd, dict)).join("")
-                  : `<div style="padding:4px 8px 6px 24px;font-size:11.5px;color:var(--color-text-subdue);">${escapeHtml(dict.emptyFolder)}</div>`
+                  : `<div style="padding:4px 8px 6px 24px;font-size:var(--nnw-fs-xs);color:var(--color-text-subdue);">${escapeHtml(dict.emptyFolder)}</div>`
               }
             </div>
           `);
@@ -2465,13 +2478,13 @@
           <div class="${cls}">
             <div class="nnw-typo-row">
               <span>${escapeHtml(dict.serifBtn)}</span>
-              <button type="button" class="nnw-btn${state.isSerif ? " is-active" : ""}" style="height:25px;" data-action="toggle-serif">${escapeHtml(dict.serifBtn)}</button>
+              <button type="button" class="nnw-btn${state.isSerif ? " is-active" : ""}" style="min-height:calc(25px + var(--nnw-ui-delta));" data-action="toggle-serif">${escapeHtml(dict.serifBtn)}</button>
             </div>
             <div class="nnw-typo-row">
-              <span>${escapeHtml(dict.labelFontSize(state.fontSize))}</span>
+              <span data-typo-fontsize-label>${escapeHtml(dict.labelFontSize(state.fontSize))}</span>
               <div class="nnw-toolbar-group">
-                <button type="button" class="nnw-btn" style="height:25px;padding:0 8px;" data-action="font-dec">A-</button>
-                <button type="button" class="nnw-btn" style="height:25px;padding:0 8px;" data-action="font-inc">A+</button>
+                <button type="button" class="nnw-btn" style="min-height:calc(25px + var(--nnw-ui-delta));padding:0 8px;" data-action="font-dec">A-</button>
+                <button type="button" class="nnw-btn" style="min-height:calc(25px + var(--nnw-ui-delta));padding:0 8px;" data-action="font-inc">A+</button>
               </div>
             </div>
             <div class="nnw-typo-row">
@@ -2485,6 +2498,20 @@
           </div>
         </div>
       `;
+    }
+
+    function refreshTypoPopoverDom() {
+      const wrap = elDetailToolbar && elDetailToolbar.querySelector(".nnw-typo-wrap");
+      if (!wrap) return;
+      const dict = t();
+      const ui = state.uiSettings || DEFAULT_UI_SETTINGS;
+      const fsLabel = wrap.querySelector("[data-typo-fontsize-label]");
+      if (fsLabel) fsLabel.textContent = dict.labelFontSize(state.fontSize);
+      const serifBtn = wrap.querySelector('[data-action="toggle-serif"]');
+      if (serifBtn) serifBtn.classList.toggle("is-active", Boolean(state.isSerif));
+      for (const btn of wrap.querySelectorAll("[data-set-lh]")) {
+        btn.classList.toggle("is-active", btn.dataset.setLh === (ui.lineHeight || "normal"));
+      }
     }
 
     function collectProseTextSegments(proseEl) {
@@ -2685,25 +2712,25 @@
               `;
             })
             .join("")
-        : `<div class="nnw-empty" style="padding:28px 12px;font-size:12.5px;"><div>${escapeHtml(dict.drawerEmpty)}</div></div>`;
+        : `<div class="nnw-empty" style="padding:28px 12px;font-size:var(--nnw-fs-md);"><div>${escapeHtml(dict.drawerEmpty)}</div></div>`;
 
       elNotesDrawer.innerHTML = `
         <div class="nnw-drawer-head">
-          <span class="nnw-toolbar-title" style="font-size:12.8px;display:inline-flex;align-items:center;gap:6px;">
+          <span class="nnw-toolbar-title" style="font-size:var(--nnw-fs-base);display:inline-flex;align-items:center;gap:6px;">
             ${lucide("highlighter", 13)}
             <span>${escapeHtml(dict.drawerTitle)} (${hls.length})</span>
           </span>
           <div class="nnw-toolbar-group" style="gap:4px;">
             ${
               hls.length
-                ? `<button type="button" class="nnw-btn" style="height:24px;padding:0 7px;font-size:11.5px;" data-action="copy-entry-notes-md" title="${escapeHtml(dict.copyMdBtn)}">${lucide("copy", 11)}<span>MD</span></button>`
+                ? `<button type="button" class="nnw-btn" style="min-height:calc(24px + var(--nnw-ui-delta));padding:0 7px;font-size:var(--nnw-fs-xs);" data-action="copy-entry-notes-md" title="${escapeHtml(dict.copyMdBtn)}">${lucide("copy", 11)}<span>MD</span></button>`
                 : ""
             }
-            <button type="button" class="nnw-btn nnw-btn-icon-only" style="height:24px;width:24px;" data-action="toggle-notes-drawer">${lucide("x", 13)}</button>
+            <button type="button" class="nnw-btn nnw-btn-icon-only" style="min-height:calc(24px + var(--nnw-ui-delta));min-width:calc(24px + var(--nnw-ui-delta));" data-action="toggle-notes-drawer">${lucide("x", 13)}</button>
           </div>
         </div>
         <div style="padding:8px 10px 0;">
-          <button type="button" class="nnw-btn" style="width:100%;height:28px;" data-action="add-article-note">
+          <button type="button" class="nnw-btn" style="width:100%;min-height:calc(28px + var(--nnw-ui-delta));" data-action="add-article-note">
             ${lucide("pen-line", 12)}
             <span>${escapeHtml(dict.addPageNoteBtn)}</span>
           </button>
@@ -2768,7 +2795,7 @@
                     </span>
                     <span class="nnw-toolbar-group" style="gap:5px;flex-shrink:0;">
                       <span>${escapeHtml(formatFullTime(h.updatedAt || h.createdAt))}</span>
-                      <button type="button" class="nnw-btn" style="height:22px;padding:0 7px;font-size:11px;" data-open-note-entry="${escapeHtml(h.entryId)}" data-jump-hl="${escapeHtml(h.id)}">${escapeHtml(dict.notebookJumpBtn)}</button>
+                      <button type="button" class="nnw-btn" style="min-height:calc(22px + var(--nnw-ui-delta));padding:0 7px;font-size:var(--nnw-fs-2xs);" data-open-note-entry="${escapeHtml(h.entryId)}" data-jump-hl="${escapeHtml(h.id)}">${escapeHtml(dict.notebookJumpBtn)}</button>
                       <button type="button" class="nnw-row-act-btn" data-edit-hl="${escapeHtml(h.id)}">${lucide("pen-line", 11)}</button>
                       <button type="button" class="nnw-row-act-btn is-danger" data-del-hl="${escapeHtml(h.id)}">${lucide("trash-2", 11)}</button>
                     </span>
@@ -2940,8 +2967,8 @@
               </span>
               <span class="nnw-toolbar-group">
                 <span class="nnw-ai-meta-pill">${escapeHtml(metaTxt)}</span>
-                <button type="button" class="nnw-btn" style="height:23px;padding:0 7px;font-size:11.5px;" data-action="save-ai-as-note">${lucide("highlighter", 11)}<span>${escapeHtml(dict.aiSaveAsNoteBtn)}</span></button>
-                <button type="button" class="nnw-btn" style="height:23px;padding:0 7px;font-size:11.5px;" data-action="regen-ai-summary">${lucide("refresh-cw", 11)}</button>
+                <button type="button" class="nnw-btn" style="min-height:calc(23px + var(--nnw-ui-delta));padding:0 7px;font-size:var(--nnw-fs-xs);" data-action="save-ai-as-note">${lucide("highlighter", 11)}<span>${escapeHtml(dict.aiSaveAsNoteBtn)}</span></button>
+                <button type="button" class="nnw-btn" style="min-height:calc(23px + var(--nnw-ui-delta));padding:0 7px;font-size:var(--nnw-fs-xs);" data-action="regen-ai-summary">${lucide("refresh-cw", 11)}</button>
               </span>
             </div>
             ${sObj.tldr ? `<div class="nnw-ai-tldr">${escapeHtml(sObj.tldr)}</div>` : ""}
@@ -2999,7 +3026,7 @@
               </div>
               <div class="nnw-toolbar-group">
                 <span class="nnw-badge" style="background:var(--color-primary);color:var(--color-primary-contrast,var(--color-background));">12</span>
-                <button type="button" class="nnw-btn-solid" style="height:26px;font-size:12px;padding:0 10px;">BriefBox</button>
+                <button type="button" class="nnw-btn-solid" style="min-height:calc(26px + var(--nnw-ui-delta));font-size:var(--nnw-fs-sm);padding:0 10px;">BriefBox</button>
               </div>
             </div>
             <div class="nnw-live-preview-headline">${escapeHtml(dict.previewSampleHeadline)}</div>
@@ -3176,7 +3203,7 @@
                 />
                 ${
                   canQueryLocal
-                    ? `<div><button type="button" class="nnw-btn-outline" data-action="detect-local-fonts" style="height:28px;font-size:12px;">${escapeHtml(dict.detectLocalFontsBtn)}</button></div>`
+                    ? `<div><button type="button" class="nnw-btn-outline" data-action="detect-local-fonts" style="min-height:calc(28px + var(--nnw-ui-delta));font-size:var(--nnw-fs-sm);">${escapeHtml(dict.detectLocalFontsBtn)}</button></div>`
                     : ""
                 }
               </div>
@@ -3208,11 +3235,20 @@
             </div>
             <div class="nnw-set-grid-2">
               <div class="nnw-field">
+                <label class="nnw-label" id="nnw-set-uifontsize-label" for="nnw-set-uifontsize-range">${escapeHtml(dict.labelUiFontSize(ui.uiFontSize || 15))}</label>
+                <div class="nnw-input-row">
+                  <button type="button" class="nnw-btn-outline" data-action="ui-font-dec" style="min-height:calc(30px + var(--nnw-ui-delta));">A-</button>
+                  <input type="range" id="nnw-set-uifontsize-range" min="12" max="19" step="1" value="${escapeHtml(ui.uiFontSize || 15)}" style="flex:1;accent-color:var(--color-primary);" />
+                  <button type="button" class="nnw-btn-outline" data-action="ui-font-inc" style="min-height:calc(30px + var(--nnw-ui-delta));">A+</button>
+                </div>
+              </div>
+
+              <div class="nnw-field">
                 <label class="nnw-label" id="nnw-set-fontsize-label" for="nnw-set-fontsize-range">${escapeHtml(dict.labelFontSize(ui.fontSize))}</label>
                 <div class="nnw-input-row">
-                  <button type="button" class="nnw-btn-outline" data-action="font-dec" style="height:30px;">A-</button>
+                  <button type="button" class="nnw-btn-outline" data-action="font-dec" style="min-height:calc(30px + var(--nnw-ui-delta));">A-</button>
                   <input type="range" id="nnw-set-fontsize-range" min="13" max="24" step="1" value="${escapeHtml(ui.fontSize)}" style="flex:1;accent-color:var(--color-primary);" />
-                  <button type="button" class="nnw-btn-outline" data-action="font-inc" style="height:30px;">A+</button>
+                  <button type="button" class="nnw-btn-outline" data-action="font-inc" style="min-height:calc(30px + var(--nnw-ui-delta));">A+</button>
                 </div>
               </div>
 
@@ -3502,7 +3538,7 @@
                 const mb = mItem.asset.size > 0 ? (mItem.asset.size / (1024 * 1024)).toFixed(1) : "";
                 const dlUrl = buildProxiedGithubAssetUrl(mItem.asset.url, prefs.githubProxy);
                 const btnCls = mItem.primary ? "nnw-btn-solid" : "nnw-btn-outline";
-                return `<a class="${btnCls}" href="${escapeHtml(dlUrl)}" target="_blank" rel="noopener noreferrer" style="height:30px;font-size:12.5px;gap:5px;text-decoration:none;">
+                return `<a class="${btnCls}" href="${escapeHtml(dlUrl)}" target="_blank" rel="noopener noreferrer" style="min-height:calc(30px + var(--nnw-ui-delta));font-size:var(--nnw-fs-md);gap:5px;text-decoration:none;">
                   ${lucide("download", 13)}
                   <span>${escapeHtml(dict.updDownloadAssetBtn(mItem.label, mb))}</span>
                 </a>`;
@@ -3512,7 +3548,7 @@
             actionAreaHtml = `
               <div class="nnw-color-row">
                 ${dlBtnsHtml}
-                <a class="nnw-btn-outline" href="${escapeHtml(safeRelUrl)}" target="_blank" rel="noopener noreferrer" style="height:30px;font-size:12.5px;gap:5px;">
+                <a class="nnw-btn-outline" href="${escapeHtml(safeRelUrl)}" target="_blank" rel="noopener noreferrer" style="min-height:calc(30px + var(--nnw-ui-delta));font-size:var(--nnw-fs-md);gap:5px;">
                   <span>${escapeHtml(dict.updOpenReleaseBtn)}</span>
                   ${lucide("external-link", 12)}
                 </a>
@@ -3520,16 +3556,16 @@
             `;
           } else {
             actionAreaHtml = `
-              <div style="font-size:12px;color:var(--color-text-base);">${escapeHtml(dict.updDockerHint)}</div>
+              <div style="font-size:var(--nnw-fs-sm);color:var(--color-text-base);">${escapeHtml(dict.updDockerHint)}</div>
               <div class="nnw-code-copy-row">
                 <code>${escapeHtml(DOCKER_UPGRADE_CMD)}</code>
-                <button type="button" class="nnw-btn-outline" style="height:27px;padding:0 10px;font-size:12px;gap:4px;" data-action="copy-docker-upgrade">
+                <button type="button" class="nnw-btn-outline" style="min-height:calc(27px + var(--nnw-ui-delta));padding:0 10px;font-size:var(--nnw-fs-sm);gap:4px;" data-action="copy-docker-upgrade">
                   ${lucide("copy", 12)}
                   <span>${escapeHtml(dict.updCopyDockerBtn)}</span>
                 </button>
               </div>
               <div class="nnw-color-row">
-                <a class="nnw-btn-outline" href="${escapeHtml(safeRelUrl)}" target="_blank" rel="noopener noreferrer" style="height:29px;font-size:12px;gap:5px;">
+                <a class="nnw-btn-outline" href="${escapeHtml(safeRelUrl)}" target="_blank" rel="noopener noreferrer" style="min-height:calc(29px + var(--nnw-ui-delta));font-size:var(--nnw-fs-sm);gap:5px;">
                   <span>${escapeHtml(dict.updOpenReleaseBtn)}</span>
                   ${lucide("external-link", 12)}
                 </a>
@@ -3544,7 +3580,7 @@
                   ${lucide("package", 14)}
                   <span>${escapeHtml(dict.updNewBadge(upd.latestVersion))}</span>
                 </span>
-                ${pubDateTxt ? `<span style="font-size:11.5px;color:var(--color-text-subdue);font-family:var(--nnw-font-mono);">${escapeHtml(pubDateTxt)}</span>` : ""}
+                ${pubDateTxt ? `<span style="font-size:var(--nnw-fs-xs);color:var(--color-text-subdue);font-family:var(--nnw-font-mono);">${escapeHtml(pubDateTxt)}</span>` : ""}
               </div>
               ${notesHtml}
               ${actionAreaHtml}
@@ -3554,7 +3590,7 @@
           updStatusBannerHtml = `<div class="nnw-alert">${escapeHtml(state.updateError)}</div>`;
         } else if (upd.lastCheckedAt) {
           updStatusBannerHtml = `
-            <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--color-positive);">
+            <div style="display:flex;align-items:center;gap:6px;font-size:var(--nnw-fs-md);color:var(--color-positive);">
               ${lucide("circle-check", 14)}
               <span>${escapeHtml(dict.updUpToDate)} (v${escapeHtml(APP_VERSION)})</span>
             </div>
@@ -3572,11 +3608,11 @@
                 <div class="nnw-set-desc">${escapeHtml(dict.updCardDesc)}</div>
               </div>
               <div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex-shrink:0;">
-                <button type="button" class="nnw-btn-outline" style="height:30px;font-size:12.5px;gap:5px;" data-action="check-updates" ${state.updateChecking ? "disabled" : ""}>
+                <button type="button" class="nnw-btn-outline" style="min-height:calc(30px + var(--nnw-ui-delta));font-size:var(--nnw-fs-md);gap:5px;" data-action="check-updates" ${state.updateChecking ? "disabled" : ""}>
                   <span class="${state.updateChecking ? "nnw-spin" : ""}" style="display:inline-flex;">${lucide("refresh-cw", 12)}</span>
                   <span>${escapeHtml(state.updateChecking ? dict.updCheckingBtn : dict.updCheckBtn)}</span>
                 </button>
-                <span style="font-size:11px;color:var(--color-text-subdue);">${escapeHtml(lastChkText)}</span>
+                <span style="font-size:var(--nnw-fs-2xs);color:var(--color-text-subdue);">${escapeHtml(lastChkText)}</span>
               </div>
             </div>
 
@@ -3628,7 +3664,7 @@
       elSettingsPage.innerHTML = `
         <div class="nnw-settings-topbar" data-tauri-drag-region>
           <div class="nnw-toolbar-group" data-tauri-drag-region>
-            <button type="button" class="nnw-btn-outline" data-action="close-settings" style="height:30px;display:inline-flex;align-items:center;gap:5px;">
+            <button type="button" class="nnw-btn-outline" data-action="close-settings" style="min-height:calc(30px + var(--nnw-ui-delta));display:inline-flex;align-items:center;gap:5px;">
               ${lucide("arrow-left", 13)}
               <span>${escapeHtml(dict.backToReaderBtn)}</span>
             </button>
@@ -3638,7 +3674,7 @@
             </span>
           </div>
           <div class="nnw-toolbar-group">
-            <button type="button" class="nnw-btn-outline" data-action="reset-ui-settings" style="height:28px;font-size:12px;">${escapeHtml(dict.resetDefaultsBtn)}</button>
+            <button type="button" class="nnw-btn-outline" data-action="reset-ui-settings" style="min-height:calc(28px + var(--nnw-ui-delta));font-size:var(--nnw-fs-sm);">${escapeHtml(dict.resetDefaultsBtn)}</button>
             ${renderLangButtonHtml("")}
             ${renderWinControlsHtml()}
           </div>
@@ -3871,8 +3907,8 @@
                   </div>
                   ${
                     isSubbed
-                      ? `<button type="button" class="nnw-btn-outline" style="height:28px;font-size:12px;" disabled>${escapeHtml(dict.rankSubbedBtn)}</button>`
-                      : `<button type="button" class="nnw-btn-solid" style="height:28px;font-size:12px;padding:0 11px;" data-rank-sub-url="${escapeHtml(it.url)}" data-rank-sub-title="${escapeHtml(it.title)}" ${m.saving ? "disabled" : ""}>${escapeHtml(dict.rankSubBtn)}</button>`
+                      ? `<button type="button" class="nnw-btn-outline" style="min-height:calc(28px + var(--nnw-ui-delta));font-size:var(--nnw-fs-sm);" disabled>${escapeHtml(dict.rankSubbedBtn)}</button>`
+                      : `<button type="button" class="nnw-btn-solid" style="min-height:calc(28px + var(--nnw-ui-delta));font-size:var(--nnw-fs-sm);padding:0 11px;" data-rank-sub-url="${escapeHtml(it.url)}" data-rank-sub-title="${escapeHtml(it.title)}" ${m.saving ? "disabled" : ""}>${escapeHtml(dict.rankSubBtn)}</button>`
                   }
                 </div>
               `;
@@ -3914,8 +3950,8 @@
               </div>
               <div class="nnw-modal-footer">
                 <div class="nnw-input-row">
-                  <span style="font-size:12px;color:var(--color-text-subdue);white-space:nowrap;">${escapeHtml(dict.rankTargetCatLabel)}</span>
-                  <select id="nnw-rank-target-cat" class="nnw-select" style="width:185px;height:30px;">${catOpts}</select>
+                  <span style="font-size:var(--nnw-fs-sm);color:var(--color-text-subdue);white-space:nowrap;">${escapeHtml(dict.rankTargetCatLabel)}</span>
+                  <select id="nnw-rank-target-cat" class="nnw-select" style="width:185px;min-height:calc(30px + var(--nnw-ui-delta));">${catOpts}</select>
                 </div>
                 <div class="nnw-modal-footer-right">
                   ${
@@ -4032,7 +4068,7 @@
               </div>
               <div class="nnw-modal-body">
                 ${m.error ? `<div class="nnw-alert">${escapeHtml(m.error)}</div>` : ""}
-                <div style="font-size:13.5px;font-weight:600;color:var(--color-text-highlight);">
+                <div style="font-size:var(--nnw-fs-lg);font-weight:600;color:var(--color-text-highlight);">
                   ${escapeHtml(dict.unsubQuestion(m.title))}
                 </div>
                 <div class="nnw-modal-hint" style="word-break:break-all;white-space:pre-line;">${escapeHtml(dict.unsubHint(m.url))}</div>
@@ -4180,7 +4216,7 @@
             const failedRows = (r.failed || [])
               .map(
                 (f) =>
-                  `<div style="font-size:11.5px;color:var(--color-negative);word-break:break-all;">• ${escapeHtml(f.url)} — ${escapeHtml(f.error)}</div>`
+                  `<div style="font-size:var(--nnw-fs-xs);color:var(--color-negative);word-break:break-all;">• ${escapeHtml(f.url)} — ${escapeHtml(f.error)}</div>`
               )
               .join("");
             resultHtml = `
@@ -4199,7 +4235,7 @@
               <div class="nnw-field">
                 <div class="nnw-input-row" style="justify-content:space-between;">
                   <label class="nnw-label" for="nnw-batch-import-text">${escapeHtml(dict.tabBatchImport)}</label>
-                  <button type="button" class="nnw-btn-outline" data-action="load-batch-file" style="height:28px;font-size:12px;display:inline-flex;align-items:center;gap:5px;" ${m.saving ? "disabled" : ""}>
+                  <button type="button" class="nnw-btn-outline" data-action="load-batch-file" style="min-height:calc(28px + var(--nnw-ui-delta));font-size:var(--nnw-fs-sm);display:inline-flex;align-items:center;gap:5px;" ${m.saving ? "disabled" : ""}>
                     ${lucide("folder-open", 13)}
                     <span>${escapeHtml(dict.loadFromFileBtn)}</span>
                   </button>
@@ -4337,9 +4373,9 @@
                   <span class="nnw-badge">${escapeHtml(dict.batchSelectedStat(selCount))}</span>
                 </div>
                 <div class="nnw-toolbar-group" style="flex-wrap:wrap;">
-                  <button type="button" class="nnw-btn-outline" style="height:28px;font-size:12px;" data-action="batch-open-panel" data-panel="move" ${selCount === 0 || m.saving ? "disabled" : ""}>${escapeHtml(dict.batchActMoveBtn)}</button>
-                  <button type="button" class="nnw-btn-outline" style="height:28px;font-size:12px;" data-action="batch-open-panel" data-panel="replace" ${selCount === 0 || m.saving ? "disabled" : ""}>${escapeHtml(dict.batchActReplaceBtn)}</button>
-                  <button type="button" class="nnw-btn-danger" style="height:28px;font-size:12px;" data-action="batch-open-panel" data-panel="confirm-delete" ${selCount === 0 || m.saving ? "disabled" : ""}>${escapeHtml(dict.batchActDeleteBtn(selCount))}</button>
+                  <button type="button" class="nnw-btn-outline" style="min-height:calc(28px + var(--nnw-ui-delta));font-size:var(--nnw-fs-sm);" data-action="batch-open-panel" data-panel="move" ${selCount === 0 || m.saving ? "disabled" : ""}>${escapeHtml(dict.batchActMoveBtn)}</button>
+                  <button type="button" class="nnw-btn-outline" style="min-height:calc(28px + var(--nnw-ui-delta));font-size:var(--nnw-fs-sm);" data-action="batch-open-panel" data-panel="replace" ${selCount === 0 || m.saving ? "disabled" : ""}>${escapeHtml(dict.batchActReplaceBtn)}</button>
+                  <button type="button" class="nnw-btn-danger" style="min-height:calc(28px + var(--nnw-ui-delta));font-size:var(--nnw-fs-sm);" data-action="batch-open-panel" data-panel="confirm-delete" ${selCount === 0 || m.saving ? "disabled" : ""}>${escapeHtml(dict.batchActDeleteBtn(selCount))}</button>
                 </div>
               </div>
 
@@ -4363,7 +4399,7 @@
           `;
 
           if (m.inlineEdit && dirtyCount > 0) {
-            footerLeftHtml = `<span style="font-size:12px;color:var(--color-primary);font-weight:600;">${escapeHtml(dict.saveInlineEditsBtn(dirtyCount))}</span>`;
+            footerLeftHtml = `<span style="font-size:var(--nnw-fs-sm);color:var(--color-primary);font-weight:600;">${escapeHtml(dict.saveInlineEditsBtn(dirtyCount))}</span>`;
             footerRightHtml = `
               <button type="button" class="nnw-btn-outline" data-action="close-modal" ${m.saving ? "disabled" : ""}>${escapeHtml(dict.cancelBtn)}</button>
               <button type="button" class="nnw-btn-solid" data-action="save-batch-inline" ${m.saving ? "disabled" : ""}>
@@ -4437,8 +4473,8 @@
                   </div>
                   ${
                     isSubbed
-                      ? `<button type="button" class="nnw-btn-outline" style="height:28px;font-size:12px;" disabled>${escapeHtml(dict.rankSubbedBtn)}</button>`
-                      : `<button type="button" class="nnw-btn-solid" style="height:28px;font-size:12px;padding:0 11px;" data-wx-sub-url="${escapeHtml(it.url)}" data-wx-sub-title="${escapeHtml(it.title)}" ${m.saving ? "disabled" : ""}>${escapeHtml(dict.rankSubBtn)}</button>`
+                      ? `<button type="button" class="nnw-btn-outline" style="min-height:calc(28px + var(--nnw-ui-delta));font-size:var(--nnw-fs-sm);" disabled>${escapeHtml(dict.rankSubbedBtn)}</button>`
+                      : `<button type="button" class="nnw-btn-solid" style="min-height:calc(28px + var(--nnw-ui-delta));font-size:var(--nnw-fs-sm);padding:0 11px;" data-wx-sub-url="${escapeHtml(it.url)}" data-wx-sub-title="${escapeHtml(it.title)}" ${m.saving ? "disabled" : ""}>${escapeHtml(dict.rankSubBtn)}</button>`
                   }
                 </div>
               `;
@@ -4469,7 +4505,7 @@
                       wx.hasBridge ? dict.wxStatusBridgeOk : dict.wxStatusBridgeOff
                     )}</span>
                   </div>
-                  <button type="button" class="nnw-btn-outline" style="height:26px;font-size:11.5px;" data-action="jump-wechat-settings">${escapeHtml(dict.wxConfigJumpBtn)}</button>
+                  <button type="button" class="nnw-btn-outline" style="min-height:calc(26px + var(--nnw-ui-delta));font-size:var(--nnw-fs-xs);" data-action="jump-wechat-settings">${escapeHtml(dict.wxConfigJumpBtn)}</button>
                 </div>
                 ${m.notice ? `<div class="nnw-batch-summary" style="border-color:var(--color-primary);">${escapeHtml(m.notice)}</div>` : ""}
                 ${m.error ? `<div class="nnw-alert">${escapeHtml(m.error)}</div>` : ""}
@@ -4560,7 +4596,7 @@
                 <td><input type="text" class="nnw-batch-inline-input" data-inline-field="title" data-feed-id="${escapeHtml(fd.id)}" value="${escapeHtml(draft.title)}" /></td>
                 <td><input type="text" class="nnw-batch-inline-input" data-inline-field="url" data-feed-id="${escapeHtml(fd.id)}" value="${escapeHtml(draft.url)}" /></td>
                 <td><select class="nnw-batch-inline-input" data-inline-field="categorySlug" data-feed-id="${escapeHtml(fd.id)}">${catOpts}</select></td>
-                <td style="font-family:var(--nnw-font-mono);font-size:11.5px;color:var(--color-text-subdue);">${errDot}${fd.unreadCount || 0} / ${fd.totalCount || 0}</td>
+                <td style="font-family:var(--nnw-font-mono);font-size:var(--nnw-fs-xs);color:var(--color-text-subdue);">${errDot}${fd.unreadCount || 0} / ${fd.totalCount || 0}</td>
               </tr>
             `;
           }
@@ -4570,7 +4606,7 @@
               <td style="font-weight:600;color:var(--color-text-highlight);">${errDot}${escapeHtml(fd.title)}</td>
               <td class="nnw-batch-url-cell" title="${escapeHtml(fd.url)}">${escapeHtml(fd.url)}</td>
               <td><span class="nnw-cat-slug">${escapeHtml(fd.category)}</span></td>
-              <td style="font-family:var(--nnw-font-mono);font-size:11.5px;color:var(--color-text-subdue);">${fd.unreadCount || 0} / ${fd.totalCount || 0}</td>
+              <td style="font-family:var(--nnw-font-mono);font-size:var(--nnw-fs-xs);color:var(--color-text-subdue);">${fd.unreadCount || 0} / ${fd.totalCount || 0}</td>
             </tr>
           `;
         })
@@ -5268,11 +5304,19 @@
         if (sel && val.trim()) sel.value = "custom";
         return;
       }
+      if (id === "nnw-set-uifontsize-range") {
+        const px = Math.max(12, Math.min(19, Number(ev.target.value) || 15));
+        persistUiSettings({ uiFontSize: px });
+        const lbl = root.querySelector("#nnw-set-uifontsize-label");
+        if (lbl) lbl.textContent = t().labelUiFontSize(px);
+        return;
+      }
       if (id === "nnw-set-fontsize-range") {
         const px = Math.max(13, Math.min(24, Number(ev.target.value) || 16));
         persistUiSettings({ fontSize: px });
         const lbl = root.querySelector("#nnw-set-fontsize-label");
         if (lbl) lbl.textContent = t().labelFontSize(px);
+        refreshTypoPopoverDom();
         return;
       }
       if (id === "nnw-batch-import-text" && state.modal && state.modal.type === "batch") {
@@ -6133,7 +6177,8 @@
       const setLhBtn = ev.target.closest("[data-set-lh]");
       if (setLhBtn) {
         persistUiSettings({ lineHeight: setLhBtn.dataset.setLh });
-        renderSettingsPage();
+        refreshTypoPopoverDom();
+        if (state.activeView === "settings") renderSettingsPage();
         return;
       }
 
@@ -6690,13 +6735,23 @@
           const nextArtFont =
             state.uiSettings.articleFont === "editorial-serif" ? "follow-ui" : "editorial-serif";
           persistUiSettings({ articleFont: nextArtFont });
-          renderDetail();
+          refreshTypoPopoverDom();
+          const artCont = elDetailScroll && elDetailScroll.querySelector(".nnw-article-container");
+          if (artCont) artCont.classList.toggle("is-serif", Boolean(state.isSerif));
+          if (state.activeView === "settings") renderSettingsPage();
+          return;
+        }
+        if (act === "ui-font-dec" || act === "ui-font-inc") {
+          const curUi = Number(state.uiFontSize || (state.uiSettings && state.uiSettings.uiFontSize)) || 15;
+          const nextPx = Math.min(19, Math.max(12, curUi + (act === "ui-font-inc" ? 1 : -1)));
+          persistUiSettings({ uiFontSize: nextPx });
           if (state.activeView === "settings") renderSettingsPage();
           return;
         }
         if (act === "font-dec" || act === "font-inc") {
           const nextPx = Math.min(24, Math.max(13, state.fontSize + (act === "font-inc" ? 1 : -1)));
           persistUiSettings({ fontSize: nextPx });
+          refreshTypoPopoverDom();
           if (state.activeView === "settings") renderSettingsPage();
           return;
         }
@@ -7136,7 +7191,7 @@
             <textarea id="nnw-hl-note-textarea" class="nnw-hl-note-input" placeholder="${escapeHtml(dict.hlPlaceholder)}">${escapeHtml(pop.noteText || "")}</textarea>
             <div class="nnw-input-row" style="justify-content:flex-end;">
               <button type="button" class="nnw-hl-act" data-action="hl-close">${escapeHtml(dict.cancelBtn)}</button>
-              <button type="button" class="nnw-btn-solid" style="height:26px;padding:0 11px;font-size:12px;" data-action="hl-save-note">${escapeHtml(dict.hlSaveBtn)}</button>
+              <button type="button" class="nnw-btn-solid" style="min-height:calc(26px + var(--nnw-ui-delta));padding:0 11px;font-size:var(--nnw-fs-sm);" data-action="hl-save-note">${escapeHtml(dict.hlSaveBtn)}</button>
             </div>
           </div>
         `

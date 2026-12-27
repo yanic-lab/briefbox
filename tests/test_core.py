@@ -429,6 +429,7 @@ class BriefBoxCoreTest(unittest.TestCase):
                             "uiFont": "custom",
                             "customUiFont": "LXGW WenKai; {evil}",
                             "articleFont": "wenkai",
+                            "uiFontSize": 17,
                             "fontSize": 20,
                             "lineHeight": "relaxed",
                             "contentWidth": "wide",
@@ -442,6 +443,7 @@ class BriefBoxCoreTest(unittest.TestCase):
                 self.assertEqual(ui["customBgColor"], "#fdf6e3")
                 self.assertNotIn(";", ui["customUiFont"])
                 self.assertNotIn("{", ui["customUiFont"])
+                self.assertEqual(ui["uiFontSize"], 17)
                 self.assertEqual(ui["fontSize"], 20)
                 self.assertEqual(ui["lineHeight"], "relaxed")
                 self.assertEqual(ui["contentWidth"], "wide")

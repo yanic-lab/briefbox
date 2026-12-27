@@ -180,6 +180,7 @@ DEFAULT_UI_SETTINGS: dict = {
     "customUiFont": "",
     "articleFont": "follow-ui",
     "customArticleFont": "",
+    "uiFontSize": 15,
     "fontSize": 16,
     "lineHeight": "normal",
     "contentWidth": "normal",
@@ -223,6 +224,11 @@ def sanitize_ui_settings(raw: dict | None, base: dict | None = None) -> dict:
             merged["articleFont"] = str(raw["articleFont"])
         if "customArticleFont" in raw:
             merged["customArticleFont"] = _clean_font_family(raw["customArticleFont"])
+        if "uiFontSize" in raw:
+            try:
+                merged["uiFontSize"] = max(12, min(19, int(raw["uiFontSize"])))
+            except (TypeError, ValueError):
+                pass
         if "fontSize" in raw:
             try:
                 merged["fontSize"] = max(13, min(24, int(raw["fontSize"])))
@@ -3425,8 +3431,8 @@ STANDALONE_HTML = """<!DOCTYPE html>
     }
   </style>
   <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
-  <link rel="stylesheet" href="/assets/briefbox.css?v=7">
-  <script defer src="/assets/briefbox.js?v=7"></script>
+  <link rel="stylesheet" href="/assets/briefbox.css?v=8">
+  <script defer src="/assets/briefbox.js?v=8"></script>
 </head>
 <body>
   <div id="briefbox-root" data-fullbleed="1" data-api-base=""></div>
