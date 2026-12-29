@@ -4,7 +4,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.1.4";
+  const APP_VERSION = "1.1.5";
   const GITHUB_RELEASE_API = "https://api.github.com/repos/yanic-lab/briefbox/releases/latest";
   const GITHUB_RELEASES_URL = "https://github.com/yanic-lab/briefbox/releases";
   const UPDATE_CHECK_INTERVAL_MS = 12 * 3600 * 1000;
@@ -234,6 +234,8 @@
       openOriginalBtn: "Original",
       openOriginalTip: "Open original webpage in new tab (Shortcut: v)",
       loadingDetail: "Loading briefing…",
+      loadingDetailEngineBooting: "Starting local BriefBox service — loading article automatically…",
+      detailLoadFailedTitle: "Unable to load briefing",
       noContent: "(No content available)",
       authorPrefix: (a) => `By ${a}`,
       truncatedHint: "This source only provides a short summary. Extract the full webpage text to read inline.",
@@ -674,6 +676,8 @@
       openOriginalBtn: "原文",
       openOriginalTip: "在浏览器新标签页打开原文 (快捷键 v)",
       loadingDetail: "正在加载正文…",
+      loadingDetailEngineBooting: "本地服务正在启动，就绪后将自动加载正文…",
+      detailLoadFailedTitle: "正文加载未完成",
       noContent: "（暂无正文内容）",
       authorPrefix: (a) => `作者：${a}`,
       truncatedHint: "该情报源仅输出了摘要，可点击提取原网页完整正文继续阅读。",
@@ -1630,7 +1634,8 @@
       localFonts: [],
       activeView: "reader",
       settingsTab: "appearance",
-      engineConnecting: isDesktopHost && !cachedSnapshot,
+      engineReady: !isDesktopHost,
+      engineConnecting: isDesktopHost,
       license: (cachedSnapshot && cachedSnapshot.license) || {
         edition: isDesktopHost ? "desktop" : "community",
         isPro: !isDesktopHost,
@@ -1690,6 +1695,7 @@
       selectedEntryId: null,
       activeEntry: null,
       loadingDetail: false,
+      detailErrorMsg: "",
       useExtracted: false,
       extracting: false,
       uiFontSize: Number(initialUiSettings.uiFontSize) || 15,
@@ -2162,7 +2168,10 @@
 
     function renderToolbarsAndSearch() {
       const dict = t();
-      const syncTip = state.syncStatus.lastSyncAt
+      const engineWarming = isDesktopHost && !state.engineReady && state.engineConnecting;
+      const syncTip = engineWarming
+        ? dict.engineBootingHint
+        : state.syncStatus.lastSyncAt
         ? dict.lastSyncTip(formatFullTime(state.syncStatus.lastSyncAt))
         : dict.syncNowTip;
       const updAvail = hasAvailableUpdate();
@@ -2175,7 +2184,7 @@
         ${renderSidebarHeaderLeftHtml()}
         <div class="nnw-toolbar-group">
           <button type="button" class="nnw-btn nnw-btn-ghost" data-action="sync" title="${escapeHtml(syncTip)}">
-            <span class="nnw-sync-icon${state.syncStatus.syncing ? " nnw-spin" : ""}">${lucide("refresh-cw", 13)}</span>
+            <span class="nnw-sync-icon${state.syncStatus.syncing || engineWarming ? " nnw-spin" : ""}">${lucide("refresh-cw", 13)}</span>
             <span>${escapeHtml(dict.syncBtn)}</span>
           </button>
           <button type="button" class="nnw-btn nnw-btn-ghost nnw-btn-icon-only nnw-settings-gear-btn" data-action="open-settings" title="${escapeHtml(gearTip)}">${lucide("settings", 14)}${gearDotHtml}</button>
@@ -2378,7 +2387,14 @@
 
       if (state.loadingEntries) {
         const msg = state.engineConnecting ? dict.engineBootingHint : dict.loadingList;
-        elListScroll.innerHTML = `<div class="nnw-empty"><div>${escapeHtml(msg)}</div></div>`;
+        elListScroll.innerHTML = `
+          <div class="nnw-empty">
+            <div class="nnw-loading-inline">
+              <span class="nnw-loader-ring" aria-hidden="true"></span>
+              <span>${escapeHtml(msg)}</span>
+            </div>
+          </div>
+        `;
         return;
       }
 
@@ -2831,6 +2847,95 @@
       }
 
       const entry = state.activeEntry;
+      const previewRow =
+        entry || (state.selectedEntryId ? state.entries.find((x) => x.id === state.selectedEntryId) : null);
+
+      if (state.loadingDetail) {
+        elNotesDrawer.classList.add("is-hidden");
+        const metaLeftHtml = previewRow
+          ? `
+            <button type="button" class="nnw-btn nnw-mobile-back" data-action="mobile-nav" data-pane="list">${lucide("chevron-left", 13)}<span>${escapeHtml(dict.mobileBackList.replace(/^‹\s*/, ""))}</span></button>
+            ${previewRow.feedTitle ? `<span class="nnw-detail-source-pill" title="${escapeHtml(previewRow.feedTitle)}" data-tauri-drag-region>${escapeHtml(previewRow.feedTitle)}</span>` : ""}
+            ${previewRow.publishedAt ? `<span class="nnw-detail-date" data-tauri-drag-region>${escapeHtml(formatFullTime(previewRow.publishedAt))}</span>` : ""}
+          `
+          : `
+            <button type="button" class="nnw-btn nnw-mobile-back" data-action="mobile-nav" data-pane="list">${lucide("chevron-left", 13)}<span>${escapeHtml(dict.mobileBackList.replace(/^‹\s*/, ""))}</span></button>
+            <span class="nnw-detail-date" data-tauri-drag-region>${escapeHtml(dict.readerViewLabel)}</span>
+          `;
+        elDetailToolbar.innerHTML = `
+          <div class="nnw-detail-meta-left" data-tauri-drag-region>${metaLeftHtml}</div>
+          <div class="nnw-toolbar-group">
+            ${renderTypoPopoverHtml(dict)}
+            ${renderLicensePillHtml()}
+            ${renderLangButtonHtml("")}
+            ${renderWinControlsHtml()}
+          </div>
+        `;
+        const loadingText =
+          isDesktopHost && !state.engineReady ? dict.loadingDetailEngineBooting : dict.loadingDetail;
+        const previewHeaderHtml =
+          previewRow && previewRow.title
+            ? `
+              <div class="nnw-article-headline">${escapeHtml(previewRow.title)}</div>
+              <div class="nnw-article-byline">
+                ${previewRow.feedTitle ? `<span>${escapeHtml(previewRow.feedTitle)}</span>` : ""}
+                ${previewRow.author ? `<span>·</span><span>${escapeHtml(dict.authorPrefix(previewRow.author))}</span>` : ""}
+                ${previewRow.publishedAt ? `<span>·</span><span>${escapeHtml(formatFullTime(previewRow.publishedAt))}</span>` : ""}
+              </div>
+            `
+            : `
+              <div class="nnw-skeleton-block" style="margin-bottom:22px;">
+                <div class="nnw-skeleton-line is-title" style="width:78%;"></div>
+                <div class="nnw-skeleton-line" style="width:42%;"></div>
+              </div>
+            `;
+        elDetailScroll.innerHTML = `
+          <div class="nnw-article-container nnw-detail-loading-wrap${state.isSerif ? " is-serif" : ""}">
+            ${previewHeaderHtml}
+            <div class="nnw-detail-loading-banner" role="status" aria-live="polite">
+              <span class="nnw-loader-ring" aria-hidden="true"></span>
+              <span>${escapeHtml(loadingText)}</span>
+            </div>
+            <div class="nnw-skeleton-group" aria-hidden="true">
+              <div class="nnw-skeleton-block">
+                <div class="nnw-skeleton-line" style="width:96%;"></div>
+                <div class="nnw-skeleton-line" style="width:91%;"></div>
+                <div class="nnw-skeleton-line" style="width:76%;"></div>
+              </div>
+              <div class="nnw-skeleton-block">
+                <div class="nnw-skeleton-line" style="width:94%;"></div>
+                <div class="nnw-skeleton-line" style="width:85%;"></div>
+                <div class="nnw-skeleton-line" style="width:62%;"></div>
+              </div>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (!entry && state.detailErrorMsg && state.selectedEntryId) {
+        elNotesDrawer.classList.add("is-hidden");
+        elDetailToolbar.innerHTML = `
+          <div class="nnw-detail-meta-left" data-tauri-drag-region>
+            <button type="button" class="nnw-btn nnw-mobile-back" data-action="mobile-nav" data-pane="list">${lucide("chevron-left", 13)}<span>${escapeHtml(dict.mobileBackList.replace(/^‹\s*/, ""))}</span></button>
+            <span class="nnw-detail-date" data-tauri-drag-region>${escapeHtml((previewRow && previewRow.feedTitle) || dict.readerViewLabel)}</span>
+          </div>
+          <div class="nnw-toolbar-group">
+            ${renderTypoPopoverHtml(dict)}
+            ${renderLicensePillHtml()}
+            ${renderLangButtonHtml("")}
+            ${renderWinControlsHtml()}
+          </div>
+        `;
+        elDetailScroll.innerHTML = `
+          <div class="nnw-empty">
+            <div class="nnw-empty-title">${escapeHtml(dict.detailLoadFailedTitle)}</div>
+            <div style="white-space:pre-line;max-width:420px;line-height:1.55;">${escapeHtml(state.detailErrorMsg)}</div>
+            <button type="button" class="nnw-btn nnw-btn-primary" data-action="retry-detail">${escapeHtml(dict.retryBtn)}</button>
+          </div>
+        `;
+        return;
+      }
 
       if (!entry) {
         elNotesDrawer.classList.add("is-hidden");
@@ -2925,12 +3030,6 @@
           ${renderWinControlsHtml()}
         </div>
       `;
-
-      if (state.loadingDetail) {
-        elDetailScroll.innerHTML = `<div class="nnw-empty"><div>${escapeHtml(dict.loadingDetail)}</div></div>`;
-        renderNotesDrawer();
-        return;
-      }
 
       const rawBody = extractActive ? entry.extractedHtml : entry.contentHtml;
       const cleanBody = sanitizeArticleHtml(rawBody, entry.url, dict.noContent, apiBase);
@@ -4902,16 +5001,45 @@
       renderSidebar();
     }
 
+    let engineBootWaiters = [];
+    const pendingOptimisticReadIds = new Set();
+    let entriesReqSeq = 0;
+
+    function resolveEngineBootWaiters(ok) {
+      const list = engineBootWaiters;
+      engineBootWaiters = [];
+      for (const fn of list) {
+        try {
+          fn(ok);
+        } catch (_) {}
+      }
+    }
+
+    function ensureEngineReady() {
+      if (!isDesktopHost || state.engineReady) return Promise.resolve(true);
+      const p = new Promise((resolve) => {
+        engineBootWaiters.push(resolve);
+      });
+      if (!state.engineConnecting) {
+        state.engineConnecting = true;
+        state.errorMsg = "";
+        renderToolbarsAndSearch();
+        loadBootstrap(false, 0, false);
+      }
+      return p;
+    }
+
     async function loadBootstrap(loadListAfter, retryAttempt, autoRestarted) {
       const attempt = Number(retryAttempt) || 0;
       const didRestart = Boolean(autoRestarted);
       try {
         const data = await apiFetch("/api/bootstrap");
+        state.engineReady = true;
         state.engineConnecting = false;
         state.errorMsg = "";
         applyServerMeta(data);
 
-        if (!state.initialAutoSelected) {
+        if (!state.initialAutoSelected && !state.selectedEntryId) {
           state.initialAutoSelected = true;
           if ((state.counts.allUnread || 0) > 0) {
             state.selectedScope = "all_unread";
@@ -4923,8 +5051,14 @@
           renderSidebar();
         }
 
+        resolveEngineBootWaiters(true);
+        renderToolbarsAndSearch();
+
         if (loadListAfter) {
           await loadEntries();
+        }
+        if (state.selectedEntryId && !state.activeEntry && !state.loadingDetail) {
+          selectEntry(state.selectedEntryId);
         }
       } catch (err) {
         let diagSuffix = "";
@@ -4973,14 +5107,26 @@
         state.engineConnecting = false;
         state.errorMsg = t().connFailedMsg(apiBase || window.location.origin, err.message) + diagSuffix;
         state.loadingEntries = false;
+        resolveEngineBootWaiters(false);
+        renderToolbarsAndSearch();
         renderEntryList();
       }
     }
 
     async function loadEntries() {
+      const reqSeq = ++entriesReqSeq;
       if (!state.entries.length) {
         state.loadingEntries = true;
         renderEntryList();
+      }
+      if (isDesktopHost && !state.engineReady) {
+        const readyOk = await ensureEngineReady();
+        if (reqSeq !== entriesReqSeq) return;
+        if (!readyOk) {
+          state.loadingEntries = false;
+          renderEntryList();
+          return;
+        }
       }
       try {
         const qs = new URLSearchParams({
@@ -4990,24 +5136,41 @@
           limit: "150",
         });
         const data = await apiFetch(`/api/entries?${qs.toString()}`);
-        state.entries = data.entries || [];
+        if (reqSeq !== entriesReqSeq) return;
+        const incoming = data.entries || [];
+        if (pendingOptimisticReadIds.size > 0) {
+          for (const it of incoming) {
+            if (it && pendingOptimisticReadIds.has(it.id)) {
+              it.isRead = true;
+            }
+          }
+        }
+        state.entries = incoming;
         state.errorMsg = "";
         if (!state.searchQuery) {
           saveDeskSnapshot();
         }
       } catch (err) {
+        if (reqSeq !== entriesReqSeq) return;
         state.errorMsg = err.message;
       } finally {
-        state.loadingEntries = false;
-        renderEntryList();
+        if (reqSeq === entriesReqSeq) {
+          state.loadingEntries = false;
+          renderEntryList();
+        }
       }
     }
 
     async function selectEntry(entryId, jumpHlId) {
       let rowItem = state.entries.find((x) => x.id === entryId);
 
+      state.initialAutoSelected = true;
       state.globalNotebookView = false;
       state.selectedEntryId = entryId;
+      state.detailErrorMsg = "";
+      if (!state.activeEntry || state.activeEntry.id !== entryId) {
+        state.activeEntry = null;
+      }
       state.useExtracted = false;
       state.extracting = false;
       state.aiSummaryLoading = false;
@@ -5023,6 +5186,7 @@
       const wasUnread = rowItem ? !rowItem.isRead : false;
       if (rowItem && wasUnread) {
         rowItem.isRead = true;
+        pendingOptimisticReadIds.add(entryId);
         adjustLocalUnread(rowItem.feedId, rowItem.publishedAt, -1);
       }
       renderEntryList();
@@ -5035,12 +5199,50 @@
       state.loadingDetail = true;
       renderDetail();
 
+      if (isDesktopHost && !state.engineReady) {
+        const bootOk = await ensureEngineReady();
+        if (state.selectedEntryId !== entryId) {
+          pendingOptimisticReadIds.delete(entryId);
+          return;
+        }
+        if (!bootOk) {
+          pendingOptimisticReadIds.delete(entryId);
+          const curRow = state.entries.find((x) => x.id === entryId);
+          if (curRow && wasUnread && curRow.isRead) {
+            curRow.isRead = false;
+            adjustLocalUnread(curRow.feedId, curRow.publishedAt, 1);
+            renderEntryList();
+          }
+          state.loadingDetail = false;
+          state.detailErrorMsg = state.errorMsg || t().connFailedTitle;
+          renderDetail();
+          return;
+        }
+        renderDetail();
+      }
+
       try {
-        const data = await apiFetch(`/api/entries/${entryId}?mark_read=${wasUnread ? "1" : "0"}`);
+        let data;
+        try {
+          data = await apiFetch(`/api/entries/${entryId}?mark_read=${wasUnread ? "1" : "0"}`);
+        } catch (firstErr) {
+          if (isDesktopHost && state.selectedEntryId === entryId) {
+            await new Promise((r) => setTimeout(r, 180));
+            if (state.selectedEntryId !== entryId) {
+              pendingOptimisticReadIds.delete(entryId);
+              return;
+            }
+            data = await apiFetch(`/api/entries/${entryId}?mark_read=${wasUnread ? "1" : "0"}`);
+          } else {
+            throw firstErr;
+          }
+        }
+        pendingOptimisticReadIds.delete(entryId);
         if (state.selectedEntryId !== entryId) return;
         state.activeEntry = data.entry;
         state.aiSummaryOpen = Boolean(data.entry && data.entry.aiSummary);
         state.loadingDetail = false;
+        state.detailErrorMsg = "";
         if (data.counts || data.feeds || data.categories) {
           applyServerMeta(data);
         }
@@ -5049,8 +5251,17 @@
         if (jumpHlId) {
           setTimeout(() => scrollToHighlightInDom(jumpHlId), 60);
         }
-      } catch (_) {
+      } catch (err) {
+        pendingOptimisticReadIds.delete(entryId);
+        if (state.selectedEntryId !== entryId) return;
+        const curRow = state.entries.find((x) => x.id === entryId);
+        if (curRow && wasUnread && curRow.isRead) {
+          curRow.isRead = false;
+          adjustLocalUnread(curRow.feedId, curRow.publishedAt, 1);
+          renderEntryList();
+        }
         state.loadingDetail = false;
+        state.detailErrorMsg = String((err && err.message) || err || t().detailLoadFailedTitle);
         renderDetail();
       }
     }
@@ -5163,6 +5374,14 @@
       if (state.syncStatus.syncing) return;
       state.syncStatus.syncing = true;
       renderToolbarsAndSearch();
+      if (isDesktopHost && !state.engineReady) {
+        const readyOk = await ensureEngineReady();
+        if (!readyOk) {
+          state.syncStatus.syncing = false;
+          renderToolbarsAndSearch();
+          return;
+        }
+      }
       try {
         await apiFetch("/api/sync", {
           method: "POST",
@@ -6758,10 +6977,19 @@
           if (state.activeView === "settings") renderSettingsPage();
           return;
         }
+        if (act === "retry-detail") {
+          if (state.selectedEntryId) {
+            selectEntry(state.selectedEntryId);
+          }
+          return;
+        }
         if (act === "retry-bootstrap") {
           state.errorMsg = "";
-          state.loadingEntries = true;
+          state.detailErrorMsg = "";
+          state.loadingEntries = !state.entries.length;
+          state.engineReady = !isDesktopHost;
           state.engineConnecting = isDesktopHost;
+          renderToolbarsAndSearch();
           renderEntryList();
           if (hasTauriInvoke) {
             try {
@@ -6773,6 +7001,9 @@
             } catch (_) {}
           }
           loadBootstrap(true, 0, true);
+          if (state.selectedEntryId && !state.activeEntry) {
+            selectEntry(state.selectedEntryId);
+          }
           return;
         }
         if (act === "mobile-nav") {
@@ -6989,10 +7220,16 @@
       const scopeRow = ev.target.closest("[data-scope]");
       if (scopeRow) {
         const nextScope = scopeRow.dataset.scope;
+        const scopeChanged = state.selectedScope !== nextScope;
+        state.initialAutoSelected = true;
         state.selectedScope = nextScope;
         state.mobilePane = "list";
         root.dataset.mobilePane = "list";
         elListScroll.scrollTop = 0;
+        if (scopeChanged && isDesktopHost && !state.engineReady) {
+          state.loadingEntries = true;
+          renderEntryList();
+        }
         if (nextScope === "notes") {
           state.globalNotebookView = true;
           loadGlobalHighlights();
@@ -7502,6 +7739,14 @@
     async function loadGlobalHighlights() {
       state.globalNotesLoading = true;
       renderDetail();
+      if (isDesktopHost && !state.engineReady) {
+        const readyOk = await ensureEngineReady();
+        if (!readyOk) {
+          state.globalNotesLoading = false;
+          renderDetail();
+          return;
+        }
+      }
       try {
         const res = await apiFetch("/api/highlights?limit=400");
         state.globalNotes = res.highlights || [];
