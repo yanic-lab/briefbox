@@ -6,7 +6,7 @@ import argparse
 import os
 import re
 import shutil
-from briefbox_service import STATIC_DIR, ensure_modular_glance_config
+from briefbox_service import STATIC_DIR
 
 DEFAULT_IMAGE = os.environ.get(
     "BRIEFBOX_IMAGE",
@@ -47,9 +47,51 @@ def copy_static_assets(assets_dir: str) -> None:
             shutil.copy2(src, os.path.join(assets_dir, fname))
 
 
+def _append_reader_tab_to_pages(text: str) -> str:
+    """Append `- $include: reader.yml` at the end of `pages:` without reordering or replacing existing dashboards."""
+    if re.search(r"^\s*-\s+\$include:\s*['\"]?reader\.yml['\"]?\s*(?:#.*)?$", text, re.M):
+        return text
+    if 'id="briefbox-root"' in text or "id='briefbox-root'" in text:
+        return text
+
+    lines = text.splitlines()
+    pages_idx = -1
+    for idx, ln in enumerate(lines):
+        if re.match(r"^pages:\s*(?:#.*)?$", ln):
+            pages_idx = idx
+            break
+
+    if pages_idx == -1:
+        suffix = ["", "pages:", "  - $include: reader.yml"] if lines else ["pages:", "  - $include: reader.yml"]
+        return "\n".join(lines + suffix).rstrip() + "\n"
+
+    end_idx = pages_idx + 1
+    page_item_indent = "  "
+    found_item_indent = False
+    while end_idx < len(lines):
+        ln = lines[end_idx]
+        stripped = ln.strip()
+        if stripped and not stripped.startswith("#") and not ln[0].isspace():
+            break
+        if not found_item_indent:
+            m_item = re.match(r"^(\s*)-\s+(?:name:|\$include:)", ln)
+            if m_item:
+                page_item_indent = m_item.group(1)
+                found_item_indent = True
+        end_idx += 1
+
+    insert_idx = end_idx
+    while insert_idx > pages_idx + 1 and not lines[insert_idx - 1].strip():
+        insert_idx -= 1
+
+    lines.insert(insert_idx, f"{page_item_indent}- $include: reader.yml")
+    return "\n".join(lines) + "\n"
+
+
 def patch_glance_yml(config_dir: str, tab_name: str = "BriefBox") -> None:
-    ensure_modular_glance_config(config_dir)
+    os.makedirs(config_dir, exist_ok=True)
     glance_yml = os.path.join(config_dir, "glance.yml")
+    # Back up the user's untouched glance.yml BEFORE making any edits; never split or replace existing dashboards.
     backup_once(glance_yml)
 
     reader_yml = os.path.join(config_dir, "reader.yml")
@@ -68,50 +110,50 @@ def patch_glance_yml(config_dir: str, tab_name: str = "BriefBox") -> None:
                 '            <div id="briefbox-root"></div>\n'
             )
 
-    with open(glance_yml, encoding="utf-8") as f:
-        text = f.read()
+    if os.path.isfile(glance_yml):
+        with open(glance_yml, encoding="utf-8") as f:
+            text = f.read()
+    else:
+        text = ""
 
     if "assets-path:" not in text:
-        if re.search(r"^server:\s*$", text, re.M):
-            text = re.sub(r"^server:\s*$", "server:\n  assets-path: /app/assets", text, count=1, flags=re.M)
-        else:
-            text = "server:\n  assets-path: /app/assets\n\n" + text
-
-    if "briefbox.js" not in text and "nnw-reader.js" not in text:
-        head_snippet = (
-            "document:\n"
-            "  head: |\n"
-            '    <link rel="stylesheet" href="/assets/briefbox.css?v=1">\n'
-            '    <script defer src="/assets/briefbox.js?v=1"></script>\n\n'
-        )
-        if re.search(r"^document:\s*$", text, re.M):
+        if re.search(r"^server:\s*(?:#.*)?$", text, re.M):
             text = re.sub(
-                r"(^\s*head:\s*\|\s*\n)",
-                r'\1    <link rel="stylesheet" href="/assets/briefbox.css?v=1">\n    <script defer src="/assets/briefbox.js?v=1">\n',
+                r"^(server:\s*(?:#.*)?)$",
+                r"\1\n  assets-path: /app/assets",
                 text,
                 count=1,
                 flags=re.M,
             )
         else:
+            text = "server:\n  assets-path: /app/assets\n\n" + text
+
+    if "briefbox.js" not in text and "nnw-reader.js" not in text:
+        css_tag = '<link rel="stylesheet" href="/assets/briefbox.css?v=1">'
+        js_tag = '<script defer src="/assets/briefbox.js?v=1"></script>'
+        m_head = re.search(r"^(\s*)head:\s*\|\s*(?:#.*)?$", text, re.M)
+        if m_head:
+            pad = m_head.group(1) + "  "
+            insert_pos = m_head.end()
+            text = text[:insert_pos] + f"\n{pad}{css_tag}\n{pad}{js_tag}" + text[insert_pos:]
+        elif re.search(r"^document:\s*(?:#.*)?$", text, re.M):
+            text = re.sub(
+                r"^(document:\s*(?:#.*)?)$",
+                f"\\1\n  head: |\n    {css_tag}\n    {js_tag}",
+                text,
+                count=1,
+                flags=re.M,
+            )
+        else:
+            head_snippet = (
+                "document:\n"
+                "  head: |\n"
+                f"    {css_tag}\n"
+                f"    {js_tag}\n\n"
+            )
             text = head_snippet + text
 
-    if "$include: reader.yml" not in text:
-        lines = text.splitlines()
-        out = []
-        inserted = False
-        for i, ln in enumerate(lines):
-            out.append(ln)
-            if not inserted and re.match(r"^pages:\s*$", ln):
-                if i + 1 < len(lines) and "home.yml" in lines[i + 1]:
-                    continue
-                out.append("  - $include: reader.yml")
-                inserted = True
-            elif not inserted and "home.yml" in ln and "$include:" in ln:
-                out.append("  - $include: reader.yml")
-                inserted = True
-        if not inserted:
-            out += ["", "pages:", "  - $include: reader.yml"]
-        text = "\n".join(out) + "\n"
+    text = _append_reader_tab_to_pages(text)
 
     with open(glance_yml, "w", encoding="utf-8") as f:
         f.write(text)
@@ -124,26 +166,42 @@ def patch_compose_file(compose_path: str, config_rel: str, port: int, image: str
 
     if "/app/assets" not in text and "/app/config" in text:
         text = re.sub(
-            r"(^\s*-\s*[^\n]*:/app/config[^\n]*$)",
-            r"\1\n      - ./assets:/app/assets",
+            r"^(\s*)-\s*([^\n]*:/app/config[^\n]*)$",
+            r"\1- \2\n\1- ./assets:/app/assets",
             text,
             count=1,
             flags=re.M,
         )
 
     if "briefbox:" not in text and "glance-reader:" not in text and "rss-reader:" not in text:
+        svc_indent = "  "
+        lines = text.splitlines()
+        for idx, ln in enumerate(lines):
+            if re.match(r"^services:\s*(?:#.*)?$", ln):
+                for sub in lines[idx + 1 :]:
+                    s = sub.strip()
+                    if not s or s.startswith("#"):
+                        continue
+                    lead = len(sub) - len(sub.lstrip(" "))
+                    if lead > 0:
+                        svc_indent = " " * lead
+                    break
+                break
+        p1 = svc_indent
+        p2 = svc_indent + "  "
+        p3 = svc_indent + "    "
         service_block = (
-            "\n  briefbox:\n"
-            "    container_name: briefbox\n"
-            f"    image: {image}\n"
-            "    restart: unless-stopped\n"
-            "    volumes:\n"
-            f"      - {config_rel}:/app/config\n"
-            "      - ./briefbox-data:/app/data\n"
-            "      # Optional (macOS Docker Desktop / Colima): uncomment to auto-restart Glance on tab edits\n"
-            "      # - /var/run/docker.sock:/var/run/docker.sock\n"
-            "    ports:\n"
-            f'      - "127.0.0.1:{port}:8092"\n'
+            f"\n{p1}briefbox:\n"
+            f"{p2}container_name: briefbox\n"
+            f"{p2}image: {image}\n"
+            f"{p2}restart: unless-stopped\n"
+            f"{p2}volumes:\n"
+            f"{p3}- {config_rel}:/app/config\n"
+            f"{p3}- ./briefbox-data:/app/data\n"
+            f"{p3}# Optional (macOS Docker Desktop / Colima): uncomment to auto-restart Glance on tab edits\n"
+            f"{p3}# - /var/run/docker.sock:/var/run/docker.sock\n"
+            f"{p2}ports:\n"
+            f'{p3}- "127.0.0.1:{port}:8092"\n'
         )
         text = text.rstrip() + "\n" + service_block
 

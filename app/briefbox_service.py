@@ -111,6 +111,9 @@ UA = (
 )
 
 SYSTEM_PAGE_FILES = {"glance.yml", "home.yml", "reader.yml", "subscriptions.yml"}
+CATEGORY_INDEX_FILENAME = ".briefbox-categories.json"
+EMPTY_CATEGORY_MARKER = "No RSS feeds in this category yet"
+GLANCE_SYNC_CATEGORY_TABS = os.environ.get("GLANCE_SYNC_CATEGORY_TABS", "false").lower() in ("1", "true", "yes")
 RESERVED_SLUGS = {
     "home", "reader", "subscriptions", "api", "assets", "static", "manifest.json", "glance", "desktop",
 }
@@ -649,139 +652,232 @@ def domain_of(url: str) -> str:
 
 
 def ensure_modular_glance_config(config_dir: str) -> None:
+    """Initialize a default config ONLY when `glance.yml` does not exist yet.
+
+    Never split, reorder, or rewrite an existing user's `glance.yml` inline dashboards.
+    """
     os.makedirs(config_dir, exist_ok=True)
     glance_yml = os.path.join(config_dir, "glance.yml")
-    if not os.path.isfile(glance_yml):
-        default_feeds_yml = os.path.join(config_dir, "tech.yml")
-        if not os.path.isfile(default_feeds_yml):
-            with open(default_feeds_yml, "w", encoding="utf-8") as f:
-                f.write(
-                    render_fresh_rss_category_page(
-                        "Tech & AI",
-                        "tech",
-                        [
-                            {"url": "https://openai.com/news/rss.xml", "title": "OpenAI News"},
-                            {"url": "https://selfh.st/rss/", "title": "selfh.st"},
-                            {"url": "https://github.blog/feed/", "title": "GitHub Blog"},
-                            {"url": "https://arstechnica.com/feed/", "title": "Ars Technica"},
-                        ],
-                    )
-                )
-        with open(glance_yml, "w", encoding="utf-8") as f:
-            f.write("pages:\n  - $include: reader.yml\n  - $include: tech.yml\n")
-        reader_yml = os.path.join(config_dir, "reader.yml")
-        if not os.path.isfile(reader_yml):
-            with open(reader_yml, "w", encoding="utf-8") as f:
-                f.write(
-                    "- name: BriefBox\n"
-                    "  slug: reader\n"
-                    "  width: wide\n"
-                    "  columns:\n"
-                    "    - size: full\n"
-                    "      widgets:\n"
-                    "        - type: html\n"
-                    "          css-class: nnw-host-widget\n"
-                    "          source: |\n"
-                    '            <div id="briefbox-root"></div>\n'
-                )
+    if os.path.isfile(glance_yml):
         return
 
-    with open(glance_yml, encoding="utf-8") as f:
-        lines = f.read().splitlines()
+    default_feeds_yml = os.path.join(config_dir, "tech.yml")
+    if not os.path.isfile(default_feeds_yml):
+        with open(default_feeds_yml, "w", encoding="utf-8") as f:
+            f.write(
+                render_fresh_rss_category_page(
+                    "Tech & AI",
+                    "tech",
+                    [
+                        {"url": "https://openai.com/news/rss.xml", "title": "OpenAI News"},
+                        {"url": "https://selfh.st/rss/", "title": "selfh.st"},
+                        {"url": "https://github.blog/feed/", "title": "GitHub Blog"},
+                        {"url": "https://arstechnica.com/feed/", "title": "Ars Technica"},
+                    ],
+                )
+            )
+    reader_yml = os.path.join(config_dir, "reader.yml")
+    if not os.path.isfile(reader_yml):
+        with open(reader_yml, "w", encoding="utf-8") as f:
+            f.write(
+                "- name: BriefBox\n"
+                "  slug: reader\n"
+                "  width: wide\n"
+                "  columns:\n"
+                "    - size: full\n"
+                "      widgets:\n"
+                "        - type: html\n"
+                "          css-class: nnw-host-widget\n"
+                "          source: |\n"
+                '            <div id="briefbox-root"></div>\n'
+            )
+    with open(glance_yml, "w", encoding="utf-8") as f:
+        f.write("pages:\n  - $include: tech.yml\n  - $include: reader.yml\n")
 
+
+def _split_yaml_target(path: str) -> tuple[str, str | None]:
+    if "#" in path:
+        real_path, inline_slug = path.split("#", 1)
+        return real_path, (inline_slug.strip() or None)
+    return path, None
+
+
+def _parse_glance_pages_section(lines: list[str], config_dir: str) -> tuple[int, int, list[dict]]:
     pages_idx = -1
     for idx, ln in enumerate(lines):
-        if re.match(r"^pages:\s*$", ln):
+        if re.match(r"^pages:\s*(?:#.*)?$", ln):
             pages_idx = idx
             break
     if pages_idx == -1:
-        return
+        return -1, -1, []
 
     end_idx = pages_idx + 1
     while end_idx < len(lines):
         ln = lines[end_idx]
-        if ln and not ln[0].isspace() and not ln.lstrip().startswith("#"):
+        s = ln.strip()
+        if s and not s.startswith("#") and not ln[0].isspace():
             break
         end_idx += 1
 
-    page_lines = lines[pages_idx + 1 : end_idx]
-    has_inline_page = any(re.match(r"^\s*-\s+name:\s*", ln) for ln in page_lines)
-    if not has_inline_page:
-        return
+    page_indent: int | None = None
+    for idx in range(pages_idx + 1, end_idx):
+        m = re.match(r"^(\s*)-\s+(?:name:|\$include:)", lines[idx])
+        if m:
+            page_indent = len(m.group(1))
+            break
+    if page_indent is None:
+        return pages_idx, end_idx, []
 
-    new_includes: list[str] = []
+    entries: list[dict] = []
     used_slugs: set[str] = set()
-    i = 0
-    n = len(page_lines)
-    while i < n:
-        ln = page_lines[i]
-        m_inc = re.match(r"^\s*-\s+\$include:\s*(\S+)\s*$", ln)
-        if m_inc:
-            inc_file = unquote_yaml(m_inc.group(1))
-            new_includes.append(inc_file)
-            used_slugs.add(os.path.splitext(inc_file)[0])
-            i += 1
+    idx = pages_idx + 1
+    while idx < end_idx:
+        ln = lines[idx]
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            idx += 1
+            continue
+        cur_indent = len(ln) - len(ln.lstrip(" "))
+        if cur_indent != page_indent:
+            idx += 1
             continue
 
-        m_inline = re.match(r"^(\s*)-\s+name:\s*(.+?)\s*$", ln)
+        m_inc = re.match(r"^\s*-\s+\$include:\s*(.+?)\s*$", ln)
+        if m_inc:
+            raw_inc = m_inc.group(1).split("#", 1)[0].strip()
+            inc_file = unquote_yaml(raw_inc)
+            used_slugs.add(os.path.splitext(inc_file)[0])
+            entries.append(
+                {
+                    "kind": "include",
+                    "file": inc_file,
+                    "start": idx,
+                    "end": idx + 1,
+                    "indent": page_indent,
+                }
+            )
+            idx += 1
+            continue
+
+        m_inline = re.match(r"^\s*-\s+name:\s*(.+?)\s*$", ln)
         if m_inline:
-            p_indent = len(m_inline.group(1))
-            p_name = unquote_yaml(m_inline.group(2))
-            j = i + 1
-            while j < n:
-                s = page_lines[j].strip()
-                if s and not s.startswith("#"):
-                    ci = len(page_lines[j]) - len(page_lines[j].lstrip(" "))
-                    if ci <= p_indent:
-                        break
-                j += 1
-
-            raw_block = page_lines[i:j]
-            dedented = [raw_block[0][p_indent:]]
-            for bl in raw_block[1:]:
-                dedented.append(bl[p_indent:] if len(bl) >= p_indent else bl)
-
+            p_name = unquote_yaml(m_inline.group(1))
+            blk_end = min(end_idx, _find_block_end(lines, idx, page_indent))
+            raw_block = lines[idx:blk_end]
             p_slug = ""
-            for dl in dedented[:6]:
-                ms = re.match(r"^\s+slug:\s*(.+?)\s*$", dl)
-                if ms:
+            for bl in raw_block[1:8]:
+                ms = re.match(r"^\s+slug:\s*(.+?)\s*$", bl)
+                if ms and (len(bl) - len(bl.lstrip(" "))) == page_indent + 2:
                     p_slug = unquote_yaml(ms.group(1))
                     break
             if not p_slug:
-                if len(new_includes) == 0 and p_name.lower() in ("home", "首页", "dashboard"):
+                if len(entries) == 0 and p_name.lower() in ("home", "首页", "dashboard", "startpage"):
                     p_slug = "home"
                 else:
-                    p_slug = make_unique_slug("", p_name, used_slugs, config_dir)
-                dedented.insert(1, f"  slug: {p_slug}")
-
+                    base = re.sub(r"[^a-z0-9]+", "-", p_name.lower()).strip("-")
+                    if not base:
+                        base = f"page-{len(entries) + 1}"
+                    cand = base
+                    seq = 2
+                    while cand in used_slugs:
+                        cand = f"{base}-{seq}"
+                        seq += 1
+                    p_slug = cand
             used_slugs.add(p_slug)
-            fname = f"{p_slug}.yml"
-            target_file = os.path.join(config_dir, fname)
-            if not os.path.exists(target_file):
-                with open(target_file, "w", encoding="utf-8") as pf:
-                    pf.write("\n".join(dedented).rstrip() + "\n")
-            new_includes.append(fname)
-            i = j
+            has_rss = any(re.match(r"^\s*-\s+type:\s*rss\s*(?:#.*)?$", bl) for bl in raw_block)
+            entries.append(
+                {
+                    "kind": "inline",
+                    "name": p_name,
+                    "slug": p_slug,
+                    "start": idx,
+                    "end": blk_end,
+                    "indent": page_indent,
+                    "has_rss": has_rss,
+                }
+            )
+            idx = blk_end
             continue
 
-        i += 1
+        idx += 1
 
-    if new_includes:
-        bak_path = glance_yml + ".pre-modular.bak"
-        if not os.path.exists(bak_path):
-            with open(bak_path, "w", encoding="utf-8") as bf:
-                bf.write("\n".join(lines) + "\n")
-        inc_section = ["pages:"] + [f"  - $include: {fn}" for fn in new_includes]
-        updated = lines[:pages_idx] + inc_section + lines[end_idx:]
-        with open(glance_yml, "w", encoding="utf-8") as gf:
-            gf.write("\n".join(updated).rstrip() + "\n")
+    return pages_idx, end_idx, entries
+
+
+def _dedent_inline_page(block_lines: list[str], indent: int) -> list[str]:
+    out: list[str] = []
+    for bl in block_lines:
+        if len(bl) >= indent and bl[:indent].strip() == "":
+            out.append(bl[indent:])
+        else:
+            out.append(bl)
+    return out
+
+
+def _reindent_inline_page(dedented_lines: list[str], indent: int) -> list[str]:
+    pad = " " * indent
+    return [(pad + dl if dl.strip() else dl) for dl in dedented_lines]
+
+
+def _is_rss_category_yaml_file(path: str) -> bool:
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return False
+    if EMPTY_CATEGORY_MARKER in text:
+        return True
+    return bool(re.search(r"^\s*-\s+type:\s*rss\s*(?:#.*)?$", text, re.M))
+
+
+def _load_category_order_index(config_dir: str) -> list[str]:
+    idx_path = os.path.join(config_dir, CATEGORY_INDEX_FILENAME)
+    if not os.path.isfile(idx_path):
+        return []
+    try:
+        with open(idx_path, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            return [str(x).strip() for x in data if str(x).strip()]
+    except Exception:
+        pass
+    return []
+
+
+def _save_category_order_index(config_dir: str, category_files: list[str]) -> None:
+    idx_path = os.path.join(config_dir, CATEGORY_INDEX_FILENAME)
+    clean: list[str] = []
+    seen: set[str] = set()
+    for fn in category_files:
+        s = str(fn or "").strip()
+        if s and s not in seen:
+            seen.add(s)
+            clean.append(s)
+    try:
+        with open(idx_path, "w", encoding="utf-8") as f:
+            json.dump(clean, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
 
 
 def read_page_header(path: str) -> tuple[str, str]:
+    real_path, inline_slug = _split_yaml_target(path)
+    if inline_slug:
+        try:
+            with open(real_path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            _, _, entries = _parse_glance_pages_section(lines, os.path.dirname(real_path))
+            for ent in entries:
+                if ent.get("kind") == "inline" and ent.get("slug") == inline_slug:
+                    return str(ent["name"]), str(ent["slug"])
+        except OSError:
+            pass
+        return inline_slug, inline_slug
+
     name = ""
     slug = ""
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(real_path, encoding="utf-8") as f:
             for line in f:
                 if not name:
                     m = re.match(r"^-\s+name:\s*(.+?)\s*$", line)
@@ -796,7 +892,7 @@ def read_page_header(path: str) -> tuple[str, str]:
     except OSError:
         pass
     if not slug:
-        slug = os.path.splitext(os.path.basename(path))[0]
+        slug = os.path.splitext(os.path.basename(real_path))[0]
     if not name:
         name = slug
     return name, slug
@@ -805,110 +901,175 @@ def read_page_header(path: str) -> tuple[str, str]:
 def list_category_pages(config_dir: str) -> list[dict]:
     ensure_modular_glance_config(config_dir)
     glance_yml = os.path.join(config_dir, "glance.yml")
-    included_files: list[str] = []
+
+    discovered: dict[str, tuple[str, str]] = {}
+    natural_order: list[str] = []
+
+    def _register(file_ref: str, name: str, slug: str) -> None:
+        if file_ref not in discovered:
+            discovered[file_ref] = (name, slug)
+            natural_order.append(file_ref)
+
     if os.path.isfile(glance_yml):
         try:
             with open(glance_yml, encoding="utf-8") as f:
-                in_pages = False
-                for line in f:
-                    if re.match(r"^pages:\s*$", line):
-                        in_pages = True
+                g_lines = f.read().splitlines()
+            _, _, page_entries = _parse_glance_pages_section(g_lines, config_dir)
+            for idx, ent in enumerate(page_entries):
+                if ent["kind"] == "include":
+                    fname = ent["file"]
+                    if fname in SYSTEM_PAGE_FILES:
                         continue
-                    if in_pages:
-                        if line and not line[0].isspace() and not line.lstrip().startswith("#"):
-                            break
-                        m = re.match(r"^\s*-\s+\$include:\s*(\S+)\s*$", line)
-                        if m:
-                            included_files.append(unquote_yaml(m.group(1)))
+                    full = os.path.join(config_dir, fname)
+                    if not os.path.isfile(full) or not _is_rss_category_yaml_file(full):
+                        continue
+                    name, slug = read_page_header(full)
+                    _register(fname, name, slug)
+                elif ent["kind"] == "inline":
+                    # Never expose the primary dashboard page (index 0 when named Home/Startpage/Dashboard)
+                    # unless it is a dedicated RSS page; skip all inline pages without `- type: rss`.
+                    if not ent.get("has_rss"):
+                        continue
+                    if idx == 0 and ent["slug"] == "home":
+                        continue
+                    file_ref = f"glance.yml#{ent['slug']}"
+                    _register(file_ref, ent["name"], ent["slug"])
         except OSError:
             pass
 
+    # Also discover BriefBox-managed standalone category `.yml` files in config_dir
+    # (which are purposefully NOT injected into `glance.yml` top-level tabs by default).
+    try:
+        for fname in sorted(os.listdir(config_dir)):
+            if not fname.endswith(".yml") or fname in SYSTEM_PAGE_FILES:
+                continue
+            full = os.path.join(config_dir, fname)
+            if not os.path.isfile(full) or not _is_rss_category_yaml_file(full):
+                continue
+            name, slug = read_page_header(full)
+            _register(fname, name, slug)
+    except OSError:
+        pass
+
+    saved_order = _load_category_order_index(config_dir)
+    ordered_refs: list[str] = []
+    seen_refs: set[str] = set()
+    for ref in saved_order + natural_order:
+        if ref in discovered and ref not in seen_refs:
+            seen_refs.add(ref)
+            ordered_refs.append(ref)
+
     categories: list[dict] = []
-    seen_files: set[str] = set()
-    for fname in included_files:
-        if fname in SYSTEM_PAGE_FILES or fname in seen_files:
-            continue
-        full = os.path.join(config_dir, fname)
-        if not os.path.isfile(full):
-            continue
-        seen_files.add(fname)
-        name, slug = read_page_header(full)
+    used_slugs: set[str] = set()
+    for ref in ordered_refs:
+        name, slug = discovered[ref]
+        eff_slug = slug
+        if eff_slug in used_slugs:
+            seq = 2
+            while f"{slug}-{seq}" in used_slugs:
+                seq += 1
+            eff_slug = f"{slug}-{seq}"
+        used_slugs.add(eff_slug)
         categories.append(
             {
-                "slug": slug,
+                "slug": eff_slug,
                 "name": name,
-                "file": fname,
+                "file": ref,
                 "order": len(categories),
             }
         )
     return categories
 
 
+def _extract_feeds_from_lines(lines: list[str]) -> list[dict]:
+    """Extract feed items strictly from `- type: rss` widget blocks so monitor/bookmark URLs are ignored."""
+    out: list[dict] = []
+    n = len(lines)
+    w_idx = 0
+    while w_idx < n:
+        m_rss = re.match(r"^(\s*)-\s+type:\s*rss\s*(?:#.*)?$", lines[w_idx])
+        if not m_rss:
+            w_idx += 1
+            continue
+        w_indent = len(m_rss.group(1))
+        w_end = _find_block_end(lines, w_idx, w_indent)
+
+        i = w_idx + 1
+        while i < w_end:
+            m = re.match(r"^(\s*)-\s+url:\s*(.+?)\s*$", lines[i])
+            if not m:
+                i += 1
+                continue
+            indent = len(m.group(1))
+            url = unquote_yaml(m.group(2))
+            title = ""
+            headers: dict[str, str] = {}
+            j = i + 1
+            while j < w_end:
+                line = lines[j]
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    j += 1
+                    continue
+                cur_indent = len(line) - len(line.lstrip(" "))
+                if cur_indent <= indent:
+                    break
+                tm = re.match(r"^\s*title:\s*(.+?)\s*$", line)
+                if tm and not title:
+                    title = unquote_yaml(tm.group(1))
+                hm = re.match(r"^(\s*)headers:\s*$", line)
+                if hm:
+                    h_indent = len(hm.group(1))
+                    k = j + 1
+                    while k < w_end:
+                        hline = lines[k]
+                        hstrip = hline.strip()
+                        if not hstrip or hstrip.startswith("#"):
+                            k += 1
+                            continue
+                        hc_indent = len(hline) - len(hline.lstrip(" "))
+                        if hc_indent <= h_indent:
+                            break
+                        kv = re.match(r"^\s*([A-Za-z0-9_-]+):\s*(.+?)\s*$", hline)
+                        if kv:
+                            headers[kv.group(1)] = unquote_yaml(kv.group(2))
+                        k += 1
+                    j = k
+                    continue
+                j += 1
+
+            if not title:
+                title = domain_of(url) or url
+            if url.endswith(":8090/daily") and title in ("今日趋势", "GitHub Trending"):
+                title = "GitHub Trending · 今日"
+            elif url.endswith(":8090/weekly") and title == "本周":
+                title = "GitHub Trending · 本周"
+            elif url.endswith(":8090/monthly") and title == "本月":
+                title = "GitHub Trending · 本月"
+
+            out.append({"url": url, "title": title, "headers": headers})
+            i = j
+
+        w_idx = w_end
+    return out
+
+
 def extract_feeds_from_yaml_file(path: str) -> list[dict]:
+    real_path, inline_slug = _split_yaml_target(path)
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(real_path, encoding="utf-8") as f:
             lines = f.read().splitlines()
     except OSError:
         return []
 
-    out: list[dict] = []
-    i = 0
-    n = len(lines)
-    while i < n:
-        m = re.match(r"^(\s*)-\s+url:\s*(.+?)\s*$", lines[i])
-        if not m:
-            i += 1
-            continue
-        indent = len(m.group(1))
-        url = unquote_yaml(m.group(2))
-        title = ""
-        headers: dict[str, str] = {}
-        j = i + 1
-        while j < n:
-            line = lines[j]
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                j += 1
-                continue
-            cur_indent = len(line) - len(line.lstrip(" "))
-            if cur_indent <= indent:
-                break
-            tm = re.match(r"^\s*title:\s*(.+?)\s*$", line)
-            if tm and not title:
-                title = unquote_yaml(tm.group(1))
-            hm = re.match(r"^(\s*)headers:\s*$", line)
-            if hm:
-                h_indent = len(hm.group(1))
-                k = j + 1
-                while k < n:
-                    hline = lines[k]
-                    hstrip = hline.strip()
-                    if not hstrip or hstrip.startswith("#"):
-                        k += 1
-                        continue
-                    hc_indent = len(hline) - len(hline.lstrip(" "))
-                    if hc_indent <= h_indent:
-                        break
-                    kv = re.match(r"^\s*([A-Za-z0-9_-]+):\s*(.+?)\s*$", hline)
-                    if kv:
-                        headers[kv.group(1)] = unquote_yaml(kv.group(2))
-                    k += 1
-                j = k
-                continue
-            j += 1
+    if inline_slug:
+        _, _, entries = _parse_glance_pages_section(lines, os.path.dirname(real_path))
+        for ent in entries:
+            if ent["kind"] == "inline" and ent["slug"] == inline_slug:
+                return _extract_feeds_from_lines(lines[ent["start"] : ent["end"]])
+        return []
 
-        if not title:
-            title = domain_of(url) or url
-        if url.endswith(":8090/daily") and title in ("今日趋势", "GitHub Trending"):
-            title = "GitHub Trending · 今日"
-        elif url.endswith(":8090/weekly") and title == "本周":
-            title = "GitHub Trending · 本周"
-        elif url.endswith(":8090/monthly") and title == "本月":
-            title = "GitHub Trending · 本月"
-
-        out.append({"url": url, "title": title, "headers": headers})
-        i = j
-    return out
+    return _extract_feeds_from_lines(lines)
 
 
 def parse_config_feeds(config_dir: str) -> list[dict]:
@@ -916,11 +1077,30 @@ def parse_config_feeds(config_dir: str) -> list[dict]:
     ordered_sources: list[tuple[str, str, str]] = [
         (os.path.join(config_dir, c["file"]), c["name"], c["slug"]) for c in categories
     ]
+    fallback_cat = categories[0]["name"] if categories else "General"
+    fallback_slug = categories[0]["slug"] if categories else "general"
+
     home_path = os.path.join(config_dir, "home.yml")
     if os.path.isfile(home_path):
-        fallback_cat = categories[0]["name"] if categories else "General"
-        fallback_slug = categories[0]["slug"] if categories else "general"
         ordered_sources.append((home_path, fallback_cat, fallback_slug))
+
+    # Also capture any `- type: rss` feeds sitting on a primary inline Glance dashboard (e.g. `Home` / `Startpage`)
+    glance_yml = os.path.join(config_dir, "glance.yml")
+    if os.path.isfile(glance_yml):
+        try:
+            with open(glance_yml, encoding="utf-8") as f:
+                g_lines = f.read().splitlines()
+            _, _, entries = _parse_glance_pages_section(g_lines, config_dir)
+            cat_refs = {c["file"] for c in categories}
+            for ent in entries:
+                if ent["kind"] == "inline" and ent.get("has_rss"):
+                    ref = f"glance.yml#{ent['slug']}"
+                    if ref not in cat_refs:
+                        ordered_sources.append(
+                            (os.path.join(config_dir, ref), ent["name"] or fallback_cat, ent["slug"] or fallback_slug)
+                        )
+        except OSError:
+            pass
 
     seen_urls: dict[str, dict] = {}
     for path, cat_name, cat_slug in ordered_sources:
@@ -1054,27 +1234,103 @@ def _prune_empty_widgets_and_columns(
     return lines
 
 
+def _load_yaml_target_lines(path: str) -> tuple[list[str] | None, tuple[list[str], int, int, int] | None]:
+    real_path, inline_slug = _split_yaml_target(path)
+    if not os.path.isfile(real_path):
+        return None, None
+    with open(real_path, encoding="utf-8") as f:
+        full_lines = f.read().splitlines()
+    if not inline_slug:
+        return full_lines, None
+    _, _, entries = _parse_glance_pages_section(full_lines, os.path.dirname(real_path))
+    for ent in entries:
+        if ent["kind"] == "inline" and ent["slug"] == inline_slug:
+            s_idx, e_idx, ind = ent["start"], ent["end"], ent["indent"]
+            return _dedent_inline_page(full_lines[s_idx:e_idx], ind), (full_lines, s_idx, e_idx, ind)
+    return None, None
+
+
+def _save_yaml_target_lines(
+    path: str,
+    target_lines: list[str],
+    inline_ctx: tuple[list[str], int, int, int] | None,
+) -> None:
+    real_path, inline_slug = _split_yaml_target(path)
+    if inline_slug and inline_ctx is not None:
+        full_lines, s_idx, e_idx, ind = inline_ctx
+        reindented = _reindent_inline_page(target_lines, ind)
+        updated = full_lines[:s_idx] + reindented + full_lines[e_idx:]
+        with open(real_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(updated).rstrip() + "\n")
+        return
+    with open(real_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(target_lines).rstrip() + "\n")
+
+
+def _append_rss_widget_preserving_existing(lines: list[str], cat_name: str, feeds: list[dict]) -> list[str]:
+    last_widgets_idx = -1
+    widgets_indent = 6
+    for idx, ln in enumerate(lines):
+        m_w = re.match(r"^(\s*)widgets:\s*(?:#.*)?$", ln)
+        if m_w:
+            last_widgets_idx = idx
+            widgets_indent = len(m_w.group(1))
+    if last_widgets_idx == -1:
+        return lines
+    insert_at = _find_block_end(lines, last_widgets_idx, widgets_indent)
+    w_pad = " " * (widgets_indent + 2)
+    k_pad = " " * (widgets_indent + 4)
+    f_pad = " " * (widgets_indent + 6)
+    block = [
+        f"{w_pad}- type: rss",
+        f"{k_pad}title: {yaml_quote(cat_name)}",
+        f"{k_pad}style: detailed-list",
+        f"{k_pad}limit: 25",
+        f"{k_pad}collapse-after: 10",
+        f"{k_pad}cache: 3h",
+        f"{k_pad}feeds:",
+    ]
+    for fd in feeds:
+        block.extend(
+            [
+                f"{f_pad}- url: {yaml_quote(fd['url'])}",
+                f"{f_pad}  title: {yaml_quote(fd['title'])}",
+                f"{f_pad}  limit: 4",
+            ]
+        )
+    out = list(lines)
+    out[insert_at:insert_at] = block
+    return out
+
+
 def add_feed_to_category_yaml(
     path: str, cat_name: str, cat_slug: str, feed_url: str, feed_title: str
 ) -> None:
-    if not os.path.isfile(path):
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(render_fresh_rss_category_page(cat_name, cat_slug, [{"url": feed_url, "title": feed_title}]))
+    lines, inline_ctx = _load_yaml_target_lines(path)
+    if lines is None:
+        real_path, inline_slug = _split_yaml_target(path)
+        if not inline_slug:
+            with open(real_path, "w", encoding="utf-8") as f:
+                f.write(render_fresh_rss_category_page(cat_name, cat_slug, [{"url": feed_url, "title": feed_title}]))
         return
 
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().splitlines()
-
-    has_rss_widget = any(re.match(r"^\s*-\s+type:\s*rss\s*$", ln) for ln in lines)
+    has_rss_widget = any(re.match(r"^\s*-\s+type:\s*rss\s*(?:#.*)?$", ln) for ln in lines)
     if not has_rss_widget:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(render_fresh_rss_category_page(cat_name, cat_slug, [{"url": feed_url, "title": feed_title}]))
+        joined = "\n".join(lines)
+        if inline_ctx is None and (EMPTY_CATEGORY_MARKER in joined or not joined.strip()):
+            fresh_lines = render_fresh_rss_category_page(
+                cat_name, cat_slug, [{"url": feed_url, "title": feed_title}]
+            ).splitlines()
+            _save_yaml_target_lines(path, fresh_lines, None)
+        else:
+            merged = _append_rss_widget_preserving_existing(lines, cat_name, [{"url": feed_url, "title": feed_title}])
+            _save_yaml_target_lines(path, merged, inline_ctx)
         return
 
-    existing = extract_feeds_from_yaml_file(path)
+    existing = _extract_feeds_from_lines(lines)
     if any(it["url"] == feed_url for it in existing):
         update_or_remove_feed_in_yaml(
-            path, feed_url, new_url=feed_url, new_title=feed_title, is_category_page=True
+            path, feed_url, new_url=feed_url, new_title=feed_title, is_category_page=(inline_ctx is None)
         )
         return
 
@@ -1084,7 +1340,7 @@ def add_feed_to_category_yaml(
         m_col = re.match(r"^\s*-\s+size:\s*(small|full)\s*$", ln)
         if m_col:
             in_full_col = m_col.group(1) == "full"
-        if re.match(r"^\s*-\s+type:\s*rss\s*$", ln):
+        if re.match(r"^\s*-\s+type:\s*rss\s*(?:#.*)?$", ln):
             if target_rss_idx == -1:
                 target_rss_idx = idx
             if in_full_col:
@@ -1128,8 +1384,7 @@ def add_feed_to_category_yaml(
         ]
 
     lines[insert_at:insert_at] = new_block
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+    _save_yaml_target_lines(path, lines, inline_ctx)
 
 
 def add_feeds_to_category_yaml_bulk(
@@ -1137,21 +1392,27 @@ def add_feeds_to_category_yaml_bulk(
 ) -> int:
     if not feeds_to_add:
         return 0
-    if not os.path.isfile(path):
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(render_fresh_rss_category_page(cat_name, cat_slug, feeds_to_add))
-        return len(feeds_to_add)
+    lines, inline_ctx = _load_yaml_target_lines(path)
+    if lines is None:
+        real_path, inline_slug = _split_yaml_target(path)
+        if not inline_slug:
+            with open(real_path, "w", encoding="utf-8") as f:
+                f.write(render_fresh_rss_category_page(cat_name, cat_slug, feeds_to_add))
+            return len(feeds_to_add)
+        return 0
 
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().splitlines()
-
-    has_rss_widget = any(re.match(r"^\s*-\s+type:\s*rss\s*$", ln) for ln in lines)
+    has_rss_widget = any(re.match(r"^\s*-\s+type:\s*rss\s*(?:#.*)?$", ln) for ln in lines)
     if not has_rss_widget:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(render_fresh_rss_category_page(cat_name, cat_slug, feeds_to_add))
+        joined = "\n".join(lines)
+        if inline_ctx is None and (EMPTY_CATEGORY_MARKER in joined or not joined.strip()):
+            fresh_lines = render_fresh_rss_category_page(cat_name, cat_slug, feeds_to_add).splitlines()
+            _save_yaml_target_lines(path, fresh_lines, None)
+        else:
+            merged = _append_rss_widget_preserving_existing(lines, cat_name, feeds_to_add)
+            _save_yaml_target_lines(path, merged, inline_ctx)
         return len(feeds_to_add)
 
-    existing_urls = {it["url"] for it in extract_feeds_from_yaml_file(path)}
+    existing_urls = {it["url"] for it in _extract_feeds_from_lines(lines)}
     fresh = [fd for fd in feeds_to_add if fd["url"] not in existing_urls]
     if not fresh:
         return 0
@@ -1162,7 +1423,7 @@ def add_feeds_to_category_yaml_bulk(
         m_col = re.match(r"^\s*-\s+size:\s*(small|full)\s*$", ln)
         if m_col:
             in_full_col = m_col.group(1) == "full"
-        if re.match(r"^\s*-\s+type:\s*rss\s*$", ln):
+        if re.match(r"^\s*-\s+type:\s*rss\s*(?:#.*)?$", ln):
             if target_rss_idx == -1:
                 target_rss_idx = idx
             if in_full_col:
@@ -1206,42 +1467,53 @@ def add_feeds_to_category_yaml_bulk(
         )
 
     lines[insert_at:insert_at] = new_block
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+    _save_yaml_target_lines(path, lines, inline_ctx)
     return len(fresh)
 
 
 def remove_feeds_from_yaml_bulk(
     path: str, target_urls: set[str], is_category_page: bool = True
 ) -> int:
-    if not target_urls or not os.path.isfile(path):
+    if not target_urls:
+        return 0
+    lines, inline_ctx = _load_yaml_target_lines(path)
+    if lines is None:
         return 0
     page_name, page_slug = read_page_header(path)
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().splitlines()
 
     removed = 0
-    i = 0
-    while i < len(lines):
-        m = re.match(r"^(\s*)-\s+url:\s*(.+?)\s*$", lines[i])
-        if not m:
-            i += 1
+    w_idx = 0
+    while w_idx < len(lines):
+        m_rss = re.match(r"^(\s*)-\s+type:\s*rss\s*(?:#.*)?$", lines[w_idx])
+        if not m_rss:
+            w_idx += 1
             continue
-        item_indent = len(m.group(1))
-        u_val = unquote_yaml(m.group(2))
-        if u_val not in target_urls:
-            i += 1
-            continue
-        block_end = _find_block_end(lines, i, item_indent)
-        del lines[i:block_end]
-        removed += 1
+        w_indent = len(m_rss.group(1))
+        w_end = _find_block_end(lines, w_idx, w_indent)
+        i = w_idx + 1
+        while i < w_end:
+            m = re.match(r"^(\s*)-\s+url:\s*(.+?)\s*$", lines[i])
+            if not m:
+                i += 1
+                continue
+            item_indent = len(m.group(1))
+            u_val = unquote_yaml(m.group(2))
+            if u_val not in target_urls:
+                i += 1
+                continue
+            block_end = min(w_end, _find_block_end(lines, i, item_indent))
+            del lines[i:block_end]
+            w_end -= (block_end - i)
+            removed += 1
+        w_idx = w_end
 
     if not removed:
         return 0
 
-    lines = _prune_empty_widgets_and_columns(lines, is_category_page, page_name, page_slug)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines).rstrip() + "\n")
+    lines = _prune_empty_widgets_and_columns(
+        lines, is_category_page and (inline_ctx is None), page_name, page_slug
+    )
+    _save_yaml_target_lines(path, lines, inline_ctx)
     return removed
 
 
@@ -1252,116 +1524,162 @@ def update_or_remove_feed_in_yaml(
     new_title: str | None = None,
     is_category_page: bool = True,
 ) -> bool:
-    if not os.path.isfile(path):
+    lines, inline_ctx = _load_yaml_target_lines(path)
+    if lines is None:
         return False
-
     page_name, page_slug = read_page_header(path)
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().splitlines()
 
     modified = False
-    i = 0
-    while i < len(lines):
-        m = re.match(r"^(\s*)-\s+url:\s*(.+?)\s*$", lines[i])
-        if not m:
-            i += 1
+    w_idx = 0
+    while w_idx < len(lines):
+        m_rss = re.match(r"^(\s*)-\s+type:\s*rss\s*(?:#.*)?$", lines[w_idx])
+        if not m_rss:
+            w_idx += 1
             continue
-        item_indent = len(m.group(1))
-        u_val = unquote_yaml(m.group(2))
-        if u_val != target_url:
-            i += 1
-            continue
+        w_indent = len(m_rss.group(1))
+        w_end = _find_block_end(lines, w_idx, w_indent)
+        i = w_idx + 1
+        while i < w_end:
+            m = re.match(r"^(\s*)-\s+url:\s*(.+?)\s*$", lines[i])
+            if not m:
+                i += 1
+                continue
+            item_indent = len(m.group(1))
+            u_val = unquote_yaml(m.group(2))
+            if u_val != target_url:
+                i += 1
+                continue
 
-        block_end = _find_block_end(lines, i, item_indent)
-        modified = True
+            block_end = min(w_end, _find_block_end(lines, i, item_indent))
+            modified = True
 
-        if new_url is None and new_title is None:
-            del lines[i:block_end]
-            continue
-        else:
-            pad = " " * item_indent
-            if new_url:
-                lines[i] = f"{pad}- url: {yaml_quote(new_url)}"
-            if new_title is not None:
-                title_updated = False
-                for k in range(i + 1, block_end):
-                    if re.match(r"^\s*title:\s*", lines[k]):
-                        t_indent = len(lines[k]) - len(lines[k].lstrip(" "))
-                        lines[k] = " " * t_indent + f"title: {yaml_quote(new_title)}"
-                        title_updated = True
-                        break
-                if not title_updated:
-                    lines.insert(i + 1, f"{pad}  title: {yaml_quote(new_title)}")
-                    block_end += 1
-            i = block_end
+            if new_url is None and new_title is None:
+                del lines[i:block_end]
+                w_end -= (block_end - i)
+                continue
+            else:
+                pad = " " * item_indent
+                if new_url:
+                    lines[i] = f"{pad}- url: {yaml_quote(new_url)}"
+                if new_title is not None:
+                    title_updated = False
+                    for k in range(i + 1, block_end):
+                        if re.match(r"^\s*title:\s*", lines[k]):
+                            t_indent = len(lines[k]) - len(lines[k].lstrip(" "))
+                            lines[k] = " " * t_indent + f"title: {yaml_quote(new_title)}"
+                            title_updated = True
+                            break
+                    if not title_updated:
+                        lines.insert(i + 1, f"{pad}  title: {yaml_quote(new_title)}")
+                        block_end += 1
+                        w_end += 1
+                i = block_end
+        w_idx = w_end
 
     if not modified:
         return False
 
     if new_url is None and new_title is None:
-        lines = _prune_empty_widgets_and_columns(lines, is_category_page, page_name, page_slug)
+        lines = _prune_empty_widgets_and_columns(
+            lines, is_category_page and (inline_ctx is None), page_name, page_slug
+        )
 
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines).rstrip() + "\n")
+    _save_yaml_target_lines(path, lines, inline_ctx)
     return True
 
 
 def update_category_page_header(path: str, new_name: str) -> None:
-    if not os.path.isfile(path):
+    lines, inline_ctx = _load_yaml_target_lines(path)
+    if lines is None:
         return
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().splitlines()
     for idx, ln in enumerate(lines):
         if re.match(r"^-\s+name:\s*", ln):
             lines[idx] = f"- name: {yaml_quote(new_name)}"
             break
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines).rstrip() + "\n")
+    _save_yaml_target_lines(path, lines, inline_ctx)
 
 
-def write_glance_pages_order(config_dir: str, category_files: list[str]) -> None:
+def write_glance_pages_order(
+    config_dir: str,
+    category_files: list[str],
+    removed_file: str | None = None,
+) -> None:
+    """Persist BriefBox category order without replacing or clobbering existing Glance dashboards.
+
+    - Always records BriefBox's category order in `.briefbox-categories.json`.
+    - Leaves inline Glance pages and non-RSS Glance dashboard tabs untouched.
+    - Removes a deleted standalone `$include:` line from `glance.yml` if `removed_file` was included.
+    - Reorders already-included RSS category tabs in-place relative to each other without moving
+      primary dashboards or `reader.yml`.
+    - Only injects brand-new category tabs into `glance.yml` when `GLANCE_SYNC_CATEGORY_TABS=true`.
+    """
+    _save_category_order_index(config_dir, category_files)
+
     glance_yml = os.path.join(config_dir, "glance.yml")
     if not os.path.isfile(glance_yml):
         return
     with open(glance_yml, encoding="utf-8") as f:
         lines = f.read().splitlines()
 
-    has_home = os.path.isfile(os.path.join(config_dir, "home.yml"))
-    has_reader = os.path.isfile(os.path.join(config_dir, "reader.yml"))
-    has_subs = os.path.isfile(os.path.join(config_dir, "subscriptions.yml"))
-
-    final_includes: list[str] = []
-    if has_home:
-        final_includes.append("home.yml")
-    if has_reader:
-        final_includes.append("reader.yml")
-    for fname in category_files:
-        if os.path.isfile(os.path.join(config_dir, fname)):
-            final_includes.append(fname)
-    if has_subs:
-        final_includes.append("subscriptions.yml")
-
-    include_lines = ["pages:"] + [f"  - $include: {fn}" for fn in final_includes]
-
-    pages_idx = -1
-    for idx, ln in enumerate(lines):
-        if re.match(r"^pages:\s*$", ln):
-            pages_idx = idx
-            break
-
+    pages_idx, end_idx, entries = _parse_glance_pages_section(lines, config_dir)
     if pages_idx == -1:
-        out_lines = lines + [""] + include_lines
-    else:
-        end_idx = pages_idx + 1
-        while end_idx < len(lines):
-            ln = lines[end_idx]
-            if ln and not ln[0].isspace() and not ln.lstrip().startswith("#"):
-                break
-            end_idx += 1
-        out_lines = lines[:pages_idx] + include_lines + lines[end_idx:]
+        return
 
-    with open(glance_yml, "w", encoding="utf-8") as f:
-        f.write("\n".join(out_lines).rstrip() + "\n")
+    standalone_cats = [
+        fn
+        for fn in category_files
+        if "#" not in fn and fn not in SYSTEM_PAGE_FILES and os.path.isfile(os.path.join(config_dir, fn))
+    ]
+    cat_set = set(standalone_cats)
+    existing_included_cats = [
+        ent["file"]
+        for ent in entries
+        if ent["kind"] == "include" and ent["file"] in cat_set
+    ]
+    ordered_included_cats = [fn for fn in standalone_cats if fn in set(existing_included_cats)]
+
+    changed = False
+    new_lines = list(lines)
+
+    # 1. Reorder any category `$include:` lines that already exist in `glance.yml` in-place
+    cat_slot_lines = [
+        ent["start"]
+        for ent in entries
+        if ent["kind"] == "include" and ent["file"] in cat_set
+    ]
+    if len(cat_slot_lines) == len(ordered_included_cats) and len(cat_slot_lines) > 1:
+        for slot_idx, target_fn in zip(cat_slot_lines, ordered_included_cats):
+            indent_pad = " " * (len(new_lines[slot_idx]) - len(new_lines[slot_idx].lstrip(" ")))
+            desired_line = f"{indent_pad}- $include: {target_fn}"
+            if new_lines[slot_idx].strip() != desired_line.strip():
+                new_lines[slot_idx] = desired_line
+                changed = True
+
+    # 2. Remove an explicitly deleted standalone category include so Glance never fails to boot
+    if removed_file and "#" not in removed_file and removed_file not in SYSTEM_PAGE_FILES:
+        for idx in range(end_idx - 1, pages_idx, -1):
+            m_inc = re.match(r"^\s*-\s+\$include:\s*(.+?)\s*$", new_lines[idx])
+            if m_inc and unquote_yaml(m_inc.group(1).split("#", 1)[0].strip()) == removed_file:
+                del new_lines[idx]
+                end_idx -= 1
+                changed = True
+
+    # 3. Optional opt-in: append new category tabs to Glance top nav only when GLANCE_SYNC_CATEGORY_TABS=true
+    if GLANCE_SYNC_CATEGORY_TABS:
+        present_includes = set(existing_included_cats)
+        missing_for_nav = [fn for fn in standalone_cats if fn not in present_includes]
+        if missing_for_nav:
+            page_indent = " " * (entries[0]["indent"] if entries else 2)
+            insert_at = end_idx
+            while insert_at > pages_idx + 1 and not new_lines[insert_at - 1].strip():
+                insert_at -= 1
+            to_add = [f"{page_indent}- $include: {fn}" for fn in missing_for_nav]
+            new_lines[insert_at:insert_at] = to_add
+            changed = True
+
+    if changed:
+        with open(glance_yml, "w", encoding="utf-8") as f:
+            f.write("\n".join(new_lines).rstrip() + "\n")
 
 
 def sync_home_nav_bookmarks(config_dir: str, categories: list[dict]) -> None:
@@ -1701,6 +2019,9 @@ def sync_config_to_db(force: bool = False) -> int:
     global _last_config_mtime
     ensure_modular_glance_config(CONFIG_DIR)
     ymls = glob.glob(os.path.join(CONFIG_DIR, "*.yml"))
+    cat_idx_file = os.path.join(CONFIG_DIR, CATEGORY_INDEX_FILENAME)
+    if os.path.isfile(cat_idx_file):
+        ymls.append(cat_idx_file)
     max_mtime = max((os.path.getmtime(p) for p in ymls), default=0.0)
     if not force and max_mtime <= _last_config_mtime and _last_config_mtime > 0:
         return 0
@@ -4750,14 +5071,20 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
             with _config_write_lock:
                 categories = list_category_pages(CONFIG_DIR)
                 target_cat = next((c for c in categories if c["slug"] == cat_slug), None)
+                auto_created_default_cat = False
                 if not target_cat:
                     if not categories:
-                        self._send_json(
-                            {"ok": False, "error": msg_i18n(lang, "Create a category tab first", "请先创建一个分类标签页")},
-                            400,
-                        )
-                        return
-                    target_cat = categories[0]
+                        default_name = "Subscriptions" if lang == "en" else "默认订阅"
+                        default_slug = make_unique_slug("general", default_name, set(), CONFIG_DIR)
+                        target_cat = {
+                            "slug": default_slug,
+                            "name": default_name,
+                            "file": f"{default_slug}.yml",
+                            "order": 0,
+                        }
+                        auto_created_default_cat = True
+                    else:
+                        target_cat = categories[0]
 
                 existing_feeds = parse_config_feeds(CONFIG_DIR)
                 if any(f["url"] == url for f in existing_feeds):
@@ -4814,6 +5141,8 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
 
                 cat_path = os.path.join(CONFIG_DIR, target_cat["file"])
                 add_feed_to_category_yaml(cat_path, target_cat["name"], target_cat["slug"], url, title)
+                if auto_created_default_cat:
+                    write_glance_pages_order(CONFIG_DIR, [target_cat["file"]])
                 sync_all_glance_aux_files(CONFIG_DIR)
                 sync_config_to_db(force=True)
 
@@ -5685,11 +6014,19 @@ class BriefBoxHTTPHandler(BaseHTTPRequestHandler):
                             finally:
                                 conn.close()
 
-                if os.path.exists(del_path):
-                    os.remove(del_path)
+                real_del_path, inline_del_slug = _split_yaml_target(del_path)
+                if inline_del_slug:
+                    # Inline Glance page: remove only its RSS feeds so other Glance widgets on that page stay intact
+                    remove_feeds_from_yaml_bulk(
+                        del_path,
+                        {fd["url"] for fd in feeds_in_deleted},
+                        is_category_page=False,
+                    )
+                elif os.path.exists(real_del_path):
+                    os.remove(real_del_path)
 
                 remaining_files = [c["file"] for c in categories if c["slug"] != slug]
-                write_glance_pages_order(CONFIG_DIR, remaining_files)
+                write_glance_pages_order(CONFIG_DIR, remaining_files, removed_file=target["file"])
                 sync_all_glance_aux_files(CONFIG_DIR)
                 sync_config_to_db(force=True)
 

@@ -4,7 +4,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "1.1.3";
+  const APP_VERSION = "1.1.4";
   const GITHUB_RELEASE_API = "https://api.github.com/repos/yanic-lab/briefbox/releases/latest";
   const GITHUB_RELEASES_URL = "https://github.com/yanic-lab/briefbox/releases";
   const UPDATE_CHECK_INTERVAL_MS = 12 * 3600 * 1000;
@@ -2412,9 +2412,12 @@
         const dot = !it.isRead ? `<span class="nnw-unread-dot" title="${escapeHtml(dict.unreadDotTip)}"></span>` : "";
         const star = it.isStarred ? `<span class="nnw-star-mark" title="${escapeHtml(dict.starredMarkTip)}">${lucide("star-filled", 11)}</span>` : "";
         const feedLabel = showFeedName ? escapeHtml(it.feedTitle) : escapeHtml(it.author || it.feedTitle);
-        const trTitle = state.titleTransOpen && state.titleTransMap[it.id]
-          ? `<div class="nnw-entry-tr">${escapeHtml(state.titleTransMap[it.id])}</div>`
-          : "";
+        const rawTrTitle =
+          state.titleTransOpen && state.titleTransMap[it.id] ? String(state.titleTransMap[it.id]).trim() : "";
+        const trTitle =
+          rawTrTitle && rawTrTitle !== String(it.title || "").trim()
+            ? `<div class="nnw-entry-tr">${escapeHtml(rawTrTitle)}</div>`
+            : "";
         const summaryHtml = it.summary
           ? `<div class="nnw-entry-summary">${escapeHtml(it.summary)}</div>`
           : "";

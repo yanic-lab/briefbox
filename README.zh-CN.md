@@ -94,7 +94,7 @@ https://github.com/user-attachments/assets/c22d8809-4a62-489b-9079-d2e2abc8de08
 - **Windows**：`BriefBox_x.x.x_x64-setup.exe` 或 `.msi`
 - **Linux**：`BriefBox_x.x.x_amd64.AppImage` 或 `.deb`
 
-### 2. 集成到现有 Glance 目录
+### 2. 集成到现有 Glance 目录（保留原有看板，仅新增标签页入口）
 
 在包含 Glance `docker-compose.yml` 的目录下执行：
 
@@ -102,7 +102,14 @@ https://github.com/user-attachments/assets/c22d8809-4a62-489b-9079-d2e2abc8de08
 curl -fsSL https://raw.githubusercontent.com/yanic-lab/briefbox/main/install.sh | sh
 ```
 
-脚本会自动备份 `glance.yml`、写入 `briefbox` 容器服务，并将现有 Glance RSS 源同步至 `/reader` 标签页。如需卸载并恢复备份：
+**无侵入联动原则（含使用 AI Agent 自动部署时的注意事项）**：
+- **完整保留原有 Glance 看板与首页顺序**：安装程序会先备份原始 `glance.yml`，**不会拆分、覆盖或重排你现有的任何 Glance 页面**（你原有的主看板依然保持为默认首页 `/`），仅在 `pages:` 列表**末尾追加一个 `- $include: reader.yml` 标签页入口**（`/reader`）。
+- **切勿用仓库内的 `demo-glance/config/glance.yml` 覆盖现有的 `glance.yml`**。若手动配置或由 AI Agent 协助接入现有 Glance，请严格按最小变更接入：
+  1. 将 [`app/static/briefbox.css`](./app/static/briefbox.css) 与 [`app/static/briefbox.js`](./app/static/briefbox.js) 放入 Glance 挂载的 `/app/assets` 目录，在 `glance.yml` 中配置 `server.assets-path: /app/assets` 并在 `document.head` 引入这两个静态文件；
+  2. 将 [`demo-glance/config/reader.yml`](./demo-glance/config/reader.yml) 放入 Glance 配置目录，并在你原有 `glance.yml` 的 `pages:` 列表**末尾追加 `- $include: reader.yml`**（保留原有全部看板项）；
+  3. 在 `docker-compose.yml` 中新增 `briefbox` 服务，将同一个 Glance 配置目录挂载到 `/app/config`、数据目录挂载到 `/app/data`。Glance 中原有的 `type: rss` 订阅会自动同步至 BriefBox，而在 BriefBox 内新建的分类/情报包默认仅保存在 BriefBox 内部，不会往 Glance 顶栏塞入额外标签页（如需同步为顶栏标签页可显式设置环境变量 `GLANCE_SYNC_CATEGORY_TABS=true`）。
+
+如需卸载并完整恢复原始配置备份：
 
 ```sh
 docker run --rm -v "$(pwd):/workspace" ghcr.io/yanic-lab/briefbox:latest uninstall --dir /workspace

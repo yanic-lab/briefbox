@@ -10,11 +10,25 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::Manager;
 
+const DEFAULT_WIN_WIDTH: f64 = 1380.0;
+const DEFAULT_WIN_HEIGHT: f64 = 860.0;
+const MIN_WIN_WIDTH: f64 = 900.0;
+const MIN_WIN_HEIGHT: f64 = 600.0;
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedWindowSize {
+    width: f64,
+    height: f64,
+}
+
 struct EngineState {
     port: Mutex<u16>,
     data_dir: PathBuf,
     config_dir: PathBuf,
     log_path: PathBuf,
+    window_state_path: PathBuf,
+    last_window_size: Mutex<SavedWindowSize>,
     child: Mutex<Option<Child>>,
     stdin_guard: Mutex<Option<ChildStdin>>,
     last_spawn_error: Mutex<Option<String>>,
@@ -40,6 +54,106 @@ struct EngineFetchResponse {
     status: u16,
     headers: HashMap<String, String>,
     body: String,
+}
+
+fn load_saved_window_size(path: &Path) -> Option<SavedWindowSize> {
+    let raw = fs::read_to_string(path).ok()?;
+    let parsed: SavedWindowSize = serde_json::from_str(&raw).ok()?;
+    if parsed.width.is_finite()
+        && parsed.height.is_finite()
+        && parsed.width >= MIN_WIN_WIDTH
+        && parsed.height >= MIN_WIN_HEIGHT
+    {
+        Some(SavedWindowSize {
+            width: parsed.width.round(),
+            height: parsed.height.round(),
+        })
+    } else {
+        None
+    }
+}
+
+fn write_saved_window_size(path: &Path, size: SavedWindowSize) {
+    if !size.width.is_finite()
+        || !size.height.is_finite()
+        || size.width < MIN_WIN_WIDTH
+        || size.height < MIN_WIN_HEIGHT
+    {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(&SavedWindowSize {
+        width: size.width.round(),
+        height: size.height.round(),
+    }) {
+        let _ = fs::write(path, json);
+    }
+}
+
+fn clamp_size_to_monitor(
+    window: &tauri::WebviewWindow,
+    desired: SavedWindowSize,
+) -> SavedWindowSize {
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten());
+    if let Some(mon) = monitor {
+        let scale = mon.scale_factor();
+        if scale.is_finite() && scale > 0.0 {
+            let work = mon.work_area().size;
+            let max_w = (work.width as f64 / scale).floor().max(MIN_WIN_WIDTH);
+            let max_h = (work.height as f64 / scale).floor().max(MIN_WIN_HEIGHT);
+            return SavedWindowSize {
+                width: desired.width.clamp(MIN_WIN_WIDTH, max_w).round(),
+                height: desired.height.clamp(MIN_WIN_HEIGHT, max_h).round(),
+            };
+        }
+    }
+    SavedWindowSize {
+        width: desired.width.clamp(MIN_WIN_WIDTH, 7680.0).round(),
+        height: desired.height.clamp(MIN_WIN_HEIGHT, 4320.0).round(),
+    }
+}
+
+fn capture_window_logical_size(window: &tauri::WebviewWindow) -> Option<SavedWindowSize> {
+    if window.is_fullscreen().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+        return None;
+    }
+    let phys = window.inner_size().ok()?;
+    let scale = window
+        .scale_factor()
+        .ok()
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .unwrap_or(1.0);
+    let width = (phys.width as f64 / scale).round();
+    let height = (phys.height as f64 / scale).round();
+    if width >= MIN_WIN_WIDTH && height >= MIN_WIN_HEIGHT {
+        Some(SavedWindowSize { width, height })
+    } else {
+        None
+    }
+}
+
+fn record_live_window_size(app_handle: &tauri::AppHandle, flush_to_disk: bool) {
+    let Some(state) = app_handle.try_state::<EngineState>() else {
+        return;
+    };
+    if let Some(main_win) = app_handle.get_webview_window("main") {
+        if let Some(sz) = capture_window_logical_size(&main_win) {
+            if let Ok(mut guard) = state.last_window_size.lock() {
+                *guard = sz;
+            }
+        }
+    }
+    if flush_to_disk {
+        if let Ok(guard) = state.last_window_size.lock() {
+            write_saved_window_size(&state.window_state_path, *guard);
+        }
+    }
 }
 
 fn is_port_listening(port: u16, timeout_ms: u64) -> bool {
@@ -508,6 +622,7 @@ fn window_control(window: tauri::WebviewWindow, action: String) {
         }
         "close" => {
             let handle = window.app_handle().clone();
+            record_live_window_size(&handle, true);
             shutdown_engine(&handle);
             handle.exit(0);
         }
@@ -599,11 +714,6 @@ fn main() {
 
     let app = tauri::Builder::default()
         .setup(move |app| {
-            #[cfg(target_os = "windows")]
-            if let Some(main_win) = app.get_webview_window("main") {
-                let _ = main_win.set_decorations(false);
-            }
-
             let base_dir = app
                 .path()
                 .app_data_dir()
@@ -615,6 +725,29 @@ fn main() {
             let _ = fs::create_dir_all(&config_dir);
             let _ = fs::create_dir_all(&logs_dir);
             let log_path = logs_dir.join("engine.log");
+            let window_state_path = config_dir.join("window-state.json");
+
+            let mut initial_size = load_saved_window_size(&window_state_path).unwrap_or(
+                SavedWindowSize {
+                    width: DEFAULT_WIN_WIDTH,
+                    height: DEFAULT_WIN_HEIGHT,
+                },
+            );
+
+            if let Some(main_win) = app.get_webview_window("main") {
+                #[cfg(target_os = "windows")]
+                {
+                    let _ = main_win.set_decorations(false);
+                }
+                initial_size = clamp_size_to_monitor(&main_win, initial_size);
+                let _ = main_win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+                    initial_size.width,
+                    initial_size.height,
+                )));
+                let _ = main_win.center();
+                let _ = main_win.show();
+                let _ = main_win.set_focus();
+            }
 
             let (child, stdin_handle, spawn_err) =
                 spawn_local_engine(initial_port, &data_dir, &config_dir, &log_path);
@@ -623,6 +756,8 @@ fn main() {
                 data_dir,
                 config_dir,
                 log_path,
+                window_state_path,
+                last_window_size: Mutex::new(initial_size),
                 child: Mutex::new(child),
                 stdin_guard: Mutex::new(stdin_handle),
                 last_spawn_error: Mutex::new(spawn_err),
@@ -630,11 +765,23 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) && window.label() == "main"
-            {
-                let handle = window.app_handle().clone();
-                shutdown_engine(&handle);
-                handle.exit(0);
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::Resized(_) => {
+                    record_live_window_size(window.app_handle(), false);
+                }
+                tauri::WindowEvent::Focused(false) => {
+                    record_live_window_size(window.app_handle(), true);
+                }
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    let handle = window.app_handle().clone();
+                    record_live_window_size(&handle, true);
+                    shutdown_engine(&handle);
+                    handle.exit(0);
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -655,6 +802,7 @@ fn main() {
             event,
             tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
         ) {
+            record_live_window_size(app_handle, true);
             shutdown_engine(app_handle);
         }
     });

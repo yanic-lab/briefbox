@@ -290,10 +290,10 @@ body:has(#nnw-reader-root) .page {
   user-select: text;
 }
 
-/* Unified 48px immersive Bear-style top toolbars */
+/* Unified 50px immersive Bear-style top toolbars (25px centerline matches macOS traffic lights) */
 .nnw-toolbar {
-  min-height: 48px;
-  padding: 6px 14px;
+  min-height: 50px;
+  padding: 6px 14px 5px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -305,12 +305,12 @@ body:has(#nnw-reader-root) .page {
 
 .nnw-pane-feeds .nnw-toolbar {
   background: transparent;
-  padding: 6px 12px 6px 14px;
+  padding: 6px 12px 5px 14px;
 }
 
-/* macOS Overlay traffic-light space inside immersive sidebar & settings topbars (matches x:18, y:17) */
+/* macOS Overlay traffic-light space inside immersive sidebar & settings topbars (x:18, top:18, center:25) */
 #briefbox-root[data-bb-platform="macos"]:not([data-bb-fullscreen="1"]) #nnw-sidebar-toolbar {
-  padding-left: 84px;
+  padding-left: 90px;
 }
 
 .nnw-macos-traffic-spacer {
@@ -391,7 +391,7 @@ body:has(#nnw-reader-root) .page {
 }
 
 .nnw-pane-detail .nnw-toolbar {
-  padding: 6px 18px;
+  padding: 6px 18px 5px;
   border-bottom-color: color-mix(in srgb, var(--color-separator) 65%, transparent);
 }
 
@@ -418,6 +418,20 @@ body:has(#nnw-reader-root) .page {
   flex-shrink: 0;
 }
 
+.nnw-sync-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.nnw-sync-icon .nnw-lucide,
+.nnw-btn > .nnw-lucide {
+  display: block;
+  vertical-align: middle;
+}
+
 .nnw-btn {
   display: inline-flex;
   align-items: center;
@@ -427,6 +441,7 @@ body:has(#nnw-reader-root) .page {
   padding: 3px 8.5px;
   font-size: var(--nnw-fs-sm);
   font-weight: 500;
+  line-height: 1.2;
   color: var(--color-text-base);
   background: transparent;
   border: 1px solid transparent;
@@ -1970,8 +1985,8 @@ body:has(#nnw-reader-root) .page {
 }
 
 .nnw-settings-topbar {
-  min-height: 48px;
-  padding: 6px 16px;
+  min-height: 50px;
+  padding: 6px 16px 5px;
   border-bottom: 1px solid var(--color-separator);
   background: var(--color-background);
   display: flex;
@@ -1981,7 +1996,7 @@ body:has(#nnw-reader-root) .page {
 }
 
 #briefbox-root[data-bb-platform="macos"]:not([data-bb-fullscreen="1"]) .nnw-settings-topbar {
-  padding-left: 88px;
+  padding-left: 92px;
 }
 
 .nnw-settings-layout {

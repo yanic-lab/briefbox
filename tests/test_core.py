@@ -1094,6 +1094,119 @@ class BriefBoxCoreTest(unittest.TestCase):
                 briefbox_service.DB_PATH = orig_db
                 briefbox_service._sync_running = orig_sync
 
+    def test_nondestructive_glance_startpage_preservation_and_tab_append(self) -> None:
+        orig_edition = briefbox_service.EDITION
+        orig_cfg = briefbox_service.CONFIG_DIR
+        orig_data = briefbox_service.DATA_DIR
+        orig_db = briefbox_service.DB_PATH
+        orig_sync = briefbox_service._sync_running
+
+        original_glance_yml = (
+            "document:\n"
+            "  custom-css-file: /assets/user.css\n"
+            "\n"
+            "pages:\n"
+            "  - name: Startpage\n"
+            "    columns:\n"
+            "      - size: small\n"
+            "        widgets:\n"
+            "          - type: clock\n"
+            "          - type: weather\n"
+            "            location: Shanghai, China\n"
+            "      - size: full\n"
+            "        widgets:\n"
+            "          - type: monitor\n"
+            "            sites:\n"
+            "              - url: https://nas.example.com\n"
+            "                title: Home NAS\n"
+            "  - name: Homelab\n"
+            "    columns:\n"
+            "      - size: full\n"
+            "        widgets:\n"
+            "          - type: docker-containers\n"
+            "\n"
+            "theme:\n"
+            "  background-color: 240 21 15\n"
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = os.path.join(tmp, "config")
+            data_dir = os.path.join(tmp, "briefbox-data")
+            os.makedirs(cfg_dir)
+            os.makedirs(data_dir)
+            glance_path = os.path.join(cfg_dir, "glance.yml")
+            with open(glance_path, "w", encoding="utf-8") as f:
+                f.write(original_glance_yml)
+            with open(os.path.join(tmp, "docker-compose.yml"), "w", encoding="utf-8") as f:
+                f.write(
+                    "services:\n"
+                    "    glance:\n"
+                    "        image: glanceapp/glance:latest\n"
+                    "        volumes:\n"
+                    "            - ./config:/app/config\n"
+                )
+
+            try:
+                rc = installer.run_cli(["init", "--dir", tmp])
+                self.assertEqual(rc, 0)
+
+                with open(glance_path, encoding="utf-8") as f:
+                    patched = f.read()
+
+                # 1. Existing inline Startpage & Homelab dashboards must remain inline in glance.yml
+                self.assertIn("- name: Startpage", patched)
+                self.assertIn("- name: Homelab", patched)
+                self.assertFalse(os.path.exists(os.path.join(cfg_dir, "startpage.yml")))
+                self.assertFalse(os.path.exists(os.path.join(cfg_dir, "homelab.yml")))
+
+                # 2. Startpage must stay FIRST under pages:, with reader.yml appended AFTER Homelab and BEFORE theme:
+                start_pos = patched.index("- name: Startpage")
+                homelab_pos = patched.index("- name: Homelab")
+                reader_pos = patched.index("- $include: reader.yml")
+                theme_pos = patched.index("theme:")
+                self.assertLess(start_pos, homelab_pos)
+                self.assertLess(homelab_pos, reader_pos)
+                self.assertLess(reader_pos, theme_pos)
+                self.assertIn("custom-css-file: /assets/user.css", patched)
+                self.assertIn("briefbox.js", patched)
+
+                # 3. Monitor site URLs must NOT be falsely treated as RSS feeds, and non-RSS dashboards must NOT be categories
+                briefbox_service.EDITION = "community"
+                briefbox_service.CONFIG_DIR = cfg_dir
+                briefbox_service.DATA_DIR = data_dir
+                briefbox_service.DB_PATH = os.path.join(data_dir, "briefbox.db")
+                briefbox_service._sync_running = True
+                briefbox_service.init_db()
+                briefbox_service.sync_config_to_db(force=True)
+
+                self.assertEqual(briefbox_service.list_category_pages(cfg_dir), [])
+                self.assertEqual(briefbox_service.parse_config_feeds(cfg_dir), [])
+
+                # 4. Installing a feed pack or adding a feed inside BriefBox must NOT rewrite glance.yml or add extra Glance tabs
+                st_pack, res_pack = invoke_handler_inprocess(
+                    "/api/manage/packs/install", "POST", {"packId": "ai-frontier", "mode": "starter"}
+                )
+                self.assertEqual(st_pack, 200)
+                self.assertGreaterEqual(res_pack["added"], 2)
+
+                with open(glance_path, encoding="utf-8") as f:
+                    after_pack_glance = f.read()
+                self.assertEqual(after_pack_glance, patched)
+                self.assertNotIn("ai-frontier.yml", after_pack_glance)
+
+                # 5. Uninstall restores original glance.yml byte-for-byte
+                rc_un = installer.run_cli(["uninstall", "--dir", tmp])
+                self.assertEqual(rc_un, 0)
+                with open(glance_path, encoding="utf-8") as f:
+                    restored = f.read()
+                self.assertEqual(restored, original_glance_yml)
+            finally:
+                briefbox_service.EDITION = orig_edition
+                briefbox_service.CONFIG_DIR = orig_cfg
+                briefbox_service.DATA_DIR = orig_data
+                briefbox_service.DB_PATH = orig_db
+                briefbox_service._sync_running = orig_sync
+
 
 if __name__ == "__main__":
     unittest.main()

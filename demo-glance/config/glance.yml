@@ -29,5 +29,6 @@ theme:
       negative-color: 3 93 63
 
 pages:
-  - $include: reader.yml
+  - $include: home.yml
   - $include: tech.yml
+  - $include: reader.yml

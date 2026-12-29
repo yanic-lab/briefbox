@@ -94,7 +94,7 @@ Download the installer for your OS from [GitHub Releases](https://github.com/yan
 - **Windows**: `BriefBox_x.x.x_x64-setup.exe` or `.msi`
 - **Linux**: `BriefBox_x.x.x_amd64.AppImage` or `.deb`
 
-### 2. Integrate into an Existing Glance Directory
+### 2. Integrate into an Existing Glance Directory (Keep Existing Dashboards)
 
 Run inside the directory containing your Glance `docker-compose.yml`:
 
@@ -102,7 +102,14 @@ Run inside the directory containing your Glance `docker-compose.yml`:
 curl -fsSL https://raw.githubusercontent.com/yanic-lab/briefbox/main/install.sh | sh
 ```
 
-This backs up `glance.yml`, copies frontend assets to `./assets`, appends the `briefbox` service, and imports existing Glance RSS feeds into the `/reader` tab. To revert and restore backups:
+**Non-destructive by design (also applies when using an AI agent to configure Glance + BriefBox)**:
+- **Preserves all existing Glance dashboards & page order**: `install.sh` backs up `glance.yml` before editing, leaves your existing inline or `$include` Glance pages untouched (so your primary Glance dashboard remains `/`), and **only appends `- $include: reader.yml` as a new `BriefBox` tab at the end of `pages:`**.
+- **Do NOT replace `glance.yml` with `demo-glance/config/glance.yml`** when integrating into an existing Glance setup. If configuring manually (or via an AI agent):
+  1. Copy [`app/static/briefbox.css`](./app/static/briefbox.css) and [`app/static/briefbox.js`](./app/static/briefbox.js) into Glance's mounted `/app/assets` folder, set `server.assets-path: /app/assets`, and reference both files under `document.head`.
+  2. Save [`demo-glance/config/reader.yml`](./demo-glance/config/reader.yml) into Glance's config folder and **append `- $include: reader.yml` at the end of your existing `pages:` list** (never replace existing `pages:`).
+  3. Add the `briefbox` container mounting the same Glance config directory to `/app/config` and `./briefbox-data:/app/data`. Existing `type: rss` widgets in Glance are automatically imported into BriefBox, while folders created inside BriefBox stay inside BriefBox without cluttering Glance's top navigation bar.
+
+To revert and restore backups:
 
 ```sh
 docker run --rm -v "$(pwd):/workspace" ghcr.io/yanic-lab/briefbox:latest uninstall --dir /workspace
@@ -207,6 +214,7 @@ cd desktop && npm install && npm run build
 | `ADMIN_TOKEN` | *(empty)* | Optional token protecting feed/category write APIs on public networks |
 | `ALLOW_PRIVATE_NETWORK` | `false` | Allow fetching RSS feeds on private LAN / RFC1918 addresses |
 | `ALLOWED_INTERNAL_HOSTS` | *(empty)* | Comma-separated internal Docker hostnames allowed for local RSS bridges |
+| `GLANCE_SYNC_CATEGORY_TABS` | `false` | Keep `false` so new BriefBox folders stay inside the `/reader` tab without adding extra top-level Glance tabs; set `true` to also append new folders to `glance.yml` |
 
 ---
 

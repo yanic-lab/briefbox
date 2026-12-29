@@ -1,0 +1,13 @@
+- name: Home
+  slug: home
+  columns:
+    - size: small
+      widgets:
+        - type: clock
+          hour-format: 24h
+        - type: calendar
+    - size: full
+      widgets:
+        - type: hacker-news
+          limit: 10
+          collapse-after: 5
